@@ -1495,10 +1495,13 @@
             var colHex = COLORS[m.kind] || 0x475569;
             var grp = grpMap[m.kind] || Steel3D.groups.main_beams;
             var isFrameHBr = m.kind === 'bracing_horiz_frame';
+            var isStepLink = m.kind === 'column_step_link';
             var isColMem = (m.kind === 'column' || m.kind === 'column_upper');
             var lblGrp = isColMem ? 'col' : ((m.isTruss || isFrameHBr) ? 'brace' : 'beam');
             var lblPfx = isColMem ? 'C' : (isFrameHBr ? 'M' : (m.isTruss ? (m.kind === 'bracing_horiz' ? 'H' : 'V') : 'B'));
-            Steel3D.labelsData.members.push({ x: mid.x, y: mid.y, z: mid.z, text: lblPfx + m.id, group: lblGrp });
+            if (!isStepLink) {
+                Steel3D.labelsData.members.push({ x: mid.x, y: mid.y, z: mid.z, text: lblPfx + m.id, group: lblGrp });
+            }
 
             var mesh;
             var prof = detectSectionProfile(m);
@@ -1507,7 +1510,18 @@
                 double_angle: 'Double Angle (LD)', single_angle: 'Single Angle',
                 tee: 'Tee Section', pipe: 'Circular Pipe'
             };
-            if (isExt) {
+            var profLabel = isStepLink ? 'Step Cap Plate' : (profLabelMap[prof.type] || prof.type);
+            if (isExt && isStepLink) {
+                // Render analytical rigid step link as a thin flush horizontal cap plate at lower column top
+                var lowCol = model.members.find(function (c) { return c.kind === 'column' && (c.n2 === m.n1 || c.n1 === m.n1); });
+                var capBeta = (lowCol ? lowCol.beta : (m.section && m.section.beta)) || 0;
+                var capD = Math.max(0.15, (Number(m.dMm) || (m.section && m.section.dMm) || 600) / 1000);
+                var capBf = Math.max(0.15, (Number(m.bfMm) || (m.section && m.section.bfMm) || 400) / 1000);
+                var capThk = 0.035;
+                mesh = new THREE.Mesh(new THREE.BoxGeometry(capD, capThk, capBf), new THREE.MeshLambertMaterial({ color: colHex }));
+                mesh.position.set(p1.x, p1.y, p1.z);
+                if (Math.abs(capBeta) > 1e-3) mesh.rotation.y = (capBeta * Math.PI) / 180;
+            } else if (isExt) {
                 var isColExt = (m.kind === 'column' || m.kind === 'column_upper');
                 var pGeom = getExtrudedProfileGeometry(prof, len, isColExt);
                 mesh = new THREE.Mesh(pGeom, new THREE.MeshLambertMaterial({ color: colHex }));
@@ -1528,7 +1542,7 @@
                 isCustom: Boolean(m.isCustom), kind: m.kind, gridInfo: m.gridInfo, level: m.levelName,
                 n1: m.n1, n2: m.n2, beta: m.beta || 0, hasBetaOverride: Boolean(m.hasBetaOverride),
                 section: m.section ? (m.section.name || m.section.staad) : '',
-                profileShape: profLabelMap[prof.type] || prof.type,
+                profileShape: profLabel,
                 length: m.length + ' m',
                 fyld: m.section ? m.section.fyld : 25000, released: Boolean(m.releasePinned),
                 isTruss: Boolean(m.isTruss), tosOffsetMm: m.tosOffsetMm || 0

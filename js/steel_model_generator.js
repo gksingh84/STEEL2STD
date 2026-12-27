@@ -163,13 +163,21 @@
                 includePurlins: true,
                 purlinSpacingM: 1.5, // sloped top-chord spacing for roof purlins (m)
                 memberSpacingM: '',  // optional auto spacing between truss web/panel stations along Z (m)
-                customPanelSpacings: '' // optional comma-separated exact spacings between truss members along Z (m)
+                customPanelSpacings: '', // optional comma-separated exact spacings between truss members along Z (m)
+                planBracing: 'top',       // legacy mode fallback ('top' | 'bottom' | 'both' | 'none')
+                xBraceTop: true,          // Diagonal X-bracing at top-chord main points (braced bays by default)
+                xBraceBot: false,         // Diagonal X-bracing at bottom-chord main points (braced bays by default)
+                tieTop: true,             // Horizontal longitudinal ties at top-chord main points (all bays)
+                tieBot: false,            // Horizontal longitudinal ties at bottom-chord interior main points (all bays)
+                planBracingBays: 'braced' // 'braced' (cross bracing in braced bays, ties all bays) | 'all'
             },
             steppedColumn: {
                 enabled: false,
                 stepElevM: 12.0,    // Elevation (m) where column steps down to columnUpper
-                stepSide: 'inner',  // 'inner' (flush outer flange) | 'center' (concentric)
-                applyGrids: 'outer_z', // 'outer_z' | 'all' | 'custom'
+                stepSide: 'outer',  // 'outer' (shift outward) | 'inner' (shift inward) | 'center' (concentric)
+                applyGrids: 'outer_z', // 'outer_z' | 'grid_picker' | 'all' | 'custom'
+                xGrids: '',         // Used when applyGrids === 'grid_picker' (blank = all X-grids; 'NONE' = none)
+                zRows: '',          // Used when applyGrids === 'grid_picker' (blank = all Z-rows; 'NONE' = none)
                 customCols: ''      // Comma-separated column keys (e.g. '1-A, 2-A') when applyGrids === 'custom'
             },
             materials: {
@@ -327,19 +335,48 @@
         var scUpperSec = (project.sections && project.sections.columnUpper) || { mode: 'upt', uptTable: 4, name: 'COL600X400', dMm: 600, bfMm: 400, tfMm: 20, twMm: 14, beta: 90, fyld: 33000, staad: 'UPTABLE 4 COL600X4002014' };
         var scCustomSet = Object.create(null);
         String(scCfg.customCols || '').split(/[\s,;]+/).map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean).forEach(function (k) { scCustomSet[k] = true; });
-        var scEccMm = (scCfg.stepSide === 'center') ? 0 : Math.max(0, (Number(scLowerSec.dMm) || 0) - (Number(scUpperSec.dMm) || 0)) * 0.5;
+        var scXSet = Object.create(null);
+        var scXRaw = String(scCfg.xGrids || '').trim();
+        var scXAll = !scXRaw;
+        if (scXRaw && scXRaw.toUpperCase() !== 'NONE') {
+            var scXU = xLabels.map(function (l) { return String(l).trim().toUpperCase(); });
+            scXRaw.split(/[\s,;]+/).map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean).forEach(function (lbl) {
+                var idx = scXU.indexOf(lbl);
+                if (idx !== -1) scXSet[idx] = true;
+            });
+        }
+        var scZSet = Object.create(null);
+        var scZRaw = String(scCfg.zRows || '').trim();
+        var scZAll = !scZRaw;
+        if (scZRaw && scZRaw.toUpperCase() !== 'NONE') {
+            var scZU = zLabels.map(function (l) { return String(l).trim().toUpperCase(); });
+            scZRaw.split(/[\s,;]+/).map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean).forEach(function (lbl) {
+                var idx = scZU.indexOf(lbl);
+                if (idx !== -1) scZSet[idx] = true;
+            });
+        }
+        var scSide = scCfg.stepSide || 'outer';
+        var scEccMm = (scSide === 'center') ? 0 : Math.max(0, (Number(scLowerSec.dMm) || 0) - (Number(scUpperSec.dMm) || 0)) * 0.5;
         var scEccM = r(scEccMm / 1000, 4);
         function isColStepped(ix, iz) {
             if (!scEnabled) return false;
             var mode = scCfg.applyGrids || 'outer_z';
             if (mode === 'all') return true;
             if (mode === 'custom') return Boolean(scCustomSet[(xLabels[ix] + '-' + zLabels[iz]).toUpperCase()]);
+            if (mode === 'grid_picker') {
+                var okX = scXAll || Boolean(scXSet[ix]);
+                var okZ = scZAll || Boolean(scZSet[iz]);
+                return okX && okZ;
+            }
             return (iz === 0 || iz === zCoords.length - 1);
         }
         function getColStepOffZ(ix, iz) {
             if (!isColStepped(ix, iz) || scEccM < 1e-4) return 0;
-            if (iz === 0) return scEccM;
-            if (iz === zCoords.length - 1) return -scEccM;
+            // 'outer' = Shift Outward (toward exterior: -Z on low row A, +Z on high row C)
+            // 'inner' = Shift Inward  (toward interior: +Z on low row A, -Z on high row C)
+            var dirSign = (scSide === 'outer') ? -1 : 1;
+            if (iz === 0) return dirSign * scEccM;
+            if (iz === zCoords.length - 1) return -dirSign * scEccM;
             return 0;
         }
         function getColZAtElev(ix, iz, yVal) {
@@ -1554,10 +1591,6 @@
                 var storyBotY = braceWorkElev[vli - 1] !== undefined ? braceWorkElev[vli - 1] : lb.elevation;
                 var storyTopY = braceWorkElev[vli] !== undefined ? braceWorkElev[vli] : lt.elevation;
                 var yChain = msStory ? [storyBotY].concat(msStory.midYs).concat([storyTopY]) : [storyBotY, storyTopY];
-                if (scEnabled && scStepElev > storyBotY + 0.05 && scStepElev < storyTopY - 0.05) {
-                    yChain.push(scStepElev);
-                    yChain = Array.from(new Set(yChain.map(function (v) { return r(v, 4); }))).sort(function (a, b) { return a - b; });
-                }
                 var tiers = [];
                 for (var ty = 0; ty < yChain.length - 1; ty++) {
                     tiers.push({
@@ -1661,6 +1694,7 @@
 
             var tBotPts = [];
             var tTopPts = [];
+            var tTopMainPts = null; // optional subset of main top-chord nodes for truss-to-truss plan bracing
             var tWebPairs = [];
             var tLabelMap = { howe: 'HOWE', pratt: 'PRATT', warren: 'WARREN', fink: 'FINK', subdivided_warren: 'SUB-WARREN' };
 
@@ -1731,6 +1765,7 @@
                 var yMidSW = r(yBot + tRise * 0.5, 4);
                 tBotPts.push([r(zA, 4), yBot]);
                 tTopPts.push([r(zA, 4), yTopSW]);
+                tTopMainPts = [[r(zA, 4), yTopSW]];
                 // End verticals
                 tWebPairs.push([r(zA, 4), yBot, r(zA, 4), yTopSW]);
                 tWebPairs.push([r(zB, 4), yBot, r(zB, 4), yTopSW]);
@@ -1742,6 +1777,7 @@
                     var uz4 = r(u === nUnits - 1 ? zB : (uz0 + unitW), 4);
                     tBotPts.push([uz2, yBot], [uz4, yBot]);
                     tTopPts.push([uz1, yTopSW], [uz2, yTopSW], [uz3, yTopSW], [uz4, yTopSW]);
+                    tTopMainPts.push([uz2, yTopSW], [uz4, yTopSW]);
                     // Left main diagonal split at midpoint M1 = (uz1, yMidSW)
                     tWebPairs.push([uz0, yTopSW, uz1, yMidSW]);
                     tWebPairs.push([uz1, yMidSW, uz2, yBot]);
@@ -1818,9 +1854,15 @@
                     var nw2 = getNode(tx, wp[3], wp[2], { levelName: tLv.name });
                     addMem(nw1, nw2, webMeta);
                 });
+                var tTopMainNodes = (tTopMainPts || tTopPts).map(function (pt) {
+                    return getNode(tx, pt[1], pt[0], { levelName: tLv.name });
+                });
+                var tBotMainNodes = tBotPts.map(function (pt) {
+                    return getNode(tx, pt[1], pt[0], { levelName: tLv.name });
+                });
                 var eaveL = getNode(tx, yBot, zA, { levelName: tLv.name });
                 var eaveR = getNode(tx, yBot, zB, { levelName: tLv.name });
-                builtTrussX.push({ ix: txi, topNodes: tPurlNodes, eaveL: eaveL, eaveR: eaveR });
+                builtTrussX.push({ ix: txi, topNodes: tPurlNodes, topMainNodes: tTopMainNodes, botMainNodes: tBotMainNodes, eaveL: eaveL, eaveR: eaveR });
             });
 
             if (trussCfg.includePurlins !== false && builtTrussX.length >= 2) {
@@ -1839,6 +1881,79 @@
                     }
                 }
             }
+
+            // Truss-to-Truss Plan Bracings along building length (X), connected at MAIN truss panel points:
+            //   - Independent toggles for Top/Bottom Chord X-Bracings and Top/Bottom Chord Horizontal Ties
+            //   - Horizontal longitudinal ties run between ALL trusses along the full length
+            //   - Diagonal cross (X) bracings go in Braced X-Bays only (unless user selects 'all')
+            var legacyPM = (trussCfg.planBracing !== undefined) ? String(trussCfg.planBracing) : 'top';
+            var addTopX   = (trussCfg.xBraceTop !== undefined) ? Boolean(trussCfg.xBraceTop) : (legacyPM === 'top' || legacyPM === 'both');
+            var addBotX   = (trussCfg.xBraceBot !== undefined) ? Boolean(trussCfg.xBraceBot) : (legacyPM === 'bottom' || legacyPM === 'both');
+            var addTopTie = (trussCfg.tieTop    !== undefined) ? Boolean(trussCfg.tieTop)    : (legacyPM === 'top' || legacyPM === 'both');
+            var addBotTie = (trussCfg.tieBot    !== undefined) ? Boolean(trussCfg.tieBot)    : (legacyPM === 'bottom' || legacyPM === 'both');
+            var trPlanBays = (trussCfg.planBracingBays !== undefined) ? String(trussCfg.planBracingBays) : 'braced';
+            var planBraceCount = 0;
+            var planTieCount = 0;
+            if ((addTopX || addBotX || addTopTie || addBotTie) && builtTrussX.length >= 2) {
+                var pBrSec = secs.bracingHoriz || secs.bracingVert;
+                for (var pbi = 0; pbi < builtTrussX.length - 1; pbi++) {
+                    var pTA = builtTrussX[pbi], pTB = builtTrussX[pbi + 1];
+                    var bayLbl = xLabels[pTA.ix] + '-' + xLabels[pTB.ix];
+                    var isBracedBay = (trPlanBays === 'all');
+                    if (!isBracedBay) {
+                        for (var chkBi = pTA.ix; chkBi < pTB.ix; chkBi++) {
+                            if (braceBays.indexOf(chkBi) !== -1) { isBracedBay = true; break; }
+                        }
+                    }
+                    var tmA = pTA.topMainNodes, tmB = pTB.topMainNodes;
+                    var bmA = pTA.botMainNodes, bmB = pTB.botMainNodes;
+                    if (addTopTie) {
+                        // Horizontal longitudinal top-chord ties between ALL trusses along length (auto-skips if purlin exists)
+                        for (var tt = 0; tt < tmA.length && tt < tmB.length; tt++) {
+                            if (Math.abs(tmA[tt].y - yBot) < 0.02 && Math.abs(tmB[tt].y - yBot) < 0.02) continue;
+                            var topTieMeta = {
+                                kind: 'bracing_horiz', dir: 'X', levelName: tLv.name,
+                                gridInfo: 'TR-TIE TOP ' + bayLbl + ' P' + (tt + 1),
+                                section: pBrSec, dMm: pBrSec.dMm, bfMm: pBrSec.bfMm, beta: 0, isTruss: true
+                            };
+                            if (addMem(tmA[tt], tmB[tt], topTieMeta)) { planBraceCount++; planTieCount++; }
+                        }
+                    }
+                    if (addTopX && isBracedBay) {
+                        for (var ti = 0; ti < tmA.length - 1 && ti < tmB.length - 1; ti++) {
+                            var topPBMeta = {
+                                kind: 'bracing_horiz', levelName: tLv.name,
+                                gridInfo: 'TR-PBR TOP ' + bayLbl + ' P' + (ti + 1),
+                                section: pBrSec, dMm: pBrSec.dMm, bfMm: pBrSec.bfMm, beta: 0, isTruss: true
+                            };
+                            if (addMem(tmA[ti], tmB[ti + 1], topPBMeta)) planBraceCount++;
+                            if (addMem(tmB[ti], tmA[ti + 1], topPBMeta)) planBraceCount++;
+                        }
+                    }
+                    if (addBotTie) {
+                        // Horizontal longitudinal bottom-chord ties between ALL trusses along full building length
+                        for (var bt2 = 1; bt2 < bmA.length - 1 && bt2 < bmB.length - 1; bt2++) {
+                            var tieMeta = {
+                                kind: 'bracing_horiz', dir: 'X', levelName: tLv.name,
+                                gridInfo: 'TR-TIE BOT ' + bayLbl + ' P' + bt2,
+                                section: pBrSec, dMm: pBrSec.dMm, bfMm: pBrSec.bfMm, beta: 0, isTruss: true
+                            };
+                            if (addMem(bmA[bt2], bmB[bt2], tieMeta)) { planBraceCount++; planTieCount++; }
+                        }
+                    }
+                    if (addBotX && isBracedBay) {
+                        for (var bi2 = 0; bi2 < bmA.length - 1 && bi2 < bmB.length - 1; bi2++) {
+                            var botPBMeta = {
+                                kind: 'bracing_horiz', levelName: tLv.name,
+                                gridInfo: 'TR-PBR BOT ' + bayLbl + ' P' + (bi2 + 1),
+                                section: pBrSec, dMm: pBrSec.dMm, bfMm: pBrSec.bfMm, beta: 0, isTruss: true
+                            };
+                            if (addMem(bmA[bi2], bmB[bi2 + 1], botPBMeta)) planBraceCount++;
+                            if (addMem(bmB[bi2], bmA[bi2 + 1], botPBMeta)) planBraceCount++;
+                        }
+                    }
+                }
+            }
             var activePurlinLines = purlinPts.filter(function (pt) { return pt[1] > yBot + 0.02; }).length;
             trussSummary = {
                 enabled: true,
@@ -1847,6 +1962,14 @@
                 members: members.length - tBefore,
                 purlins: purlinCount,
                 purlinLines: activePurlinLines,
+                planBraces: planBraceCount,
+                planXBraces: planBraceCount - planTieCount,
+                planTies: planTieCount,
+                xBraceTop: addTopX,
+                xBraceBot: addBotX,
+                tieTop: addTopTie,
+                tieBot: addBotTie,
+                planBracingBays: trPlanBays,
                 purlinSpacingM: purlSpacing,
                 panels: rawPanels,
                 isMainRoof: tIsMainRoof,
@@ -2349,6 +2472,148 @@
         out.push('TRACK ' + (fr.track !== undefined ? fr.track : 0) + ' MEMB ' + wrapStaadList(steelIds));
         if (allBeamIds.length > 0) out.push('DFF ' + (fr.dffBeams || 325) + ' MEMB ' + wrapStaadList(allBeamIds));
 
+        // Continuous physical beam chains for LZ, DJ1 & DJ2 (handles beams split by intersections / custom nodes)
+        function isDesignBeam(mem) {
+            return mem.kind === 'main_beam' || mem.kind === 'secondary_beam' || mem.kind === 'additional_beam';
+        }
+        var supIdSet = Object.create(null);
+        supIds.forEach(function (id) { supIdSet[id] = true; });
+        var nodeInc = Object.create(null);
+        members.forEach(function (m) {
+            if (!nodeInc[m.n1]) nodeInc[m.n1] = [];
+            if (!nodeInc[m.n2]) nodeInc[m.n2] = [];
+            nodeInc[m.n1].push(m);
+            nodeInc[m.n2].push(m);
+        });
+        function nodeHasCol(nid) {
+            var inc = nodeInc[nid] || [];
+            for (var i = 0; i < inc.length; i++) {
+                if (inc[i].kind === 'column' || inc[i].kind === 'column_upper' || inc[i].kind === 'column_step_link') return true;
+            }
+            return false;
+        }
+        function nodeHasMainBeam(nid) {
+            var inc = nodeInc[nid] || [];
+            for (var i = 0; i < inc.length; i++) {
+                if (inc[i].kind === 'main_beam') return true;
+            }
+            return false;
+        }
+        function isTrimmerBeam(m) {
+            return m.kind === 'secondary_beam' && /^TRIM\b/.test(String(m.gridInfo || ''));
+        }
+        function secKeyOf(m) {
+            var s = m.section || {};
+            return String(s.staad || s.name || '');
+        }
+        function unitVecFrom(m, fromId) {
+            var a = nodeById[fromId];
+            var otherId = (m.n1 === fromId) ? m.n2 : m.n1;
+            var b = nodeById[otherId];
+            if (!a || !b) return null;
+            var dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+            var len = Math.hypot(dx, dy, dz);
+            if (len < 1e-6) return null;
+            return [dx / len, dy / len, dz / len];
+        }
+        function canContinueAtNode(m, viaNodeId) {
+            if (supIdSet[viaNodeId]) return null;
+            if (nodeHasCol(viaNodeId)) return null;
+            if (m.kind !== 'main_beam' && nodeHasMainBeam(viaNodeId)) return null;
+            var uCur = unitVecFrom(m, viaNodeId);
+            if (!uCur) return null;
+            var inc = nodeInc[viaNodeId] || [];
+            var mSec = secKeyOf(m);
+            var mTrim = isTrimmerBeam(m);
+            var cands = [];
+            for (var i = 0; i < inc.length; i++) {
+                var o = inc[i];
+                if (o.id === m.id) continue;
+                if (o.kind !== m.kind) continue;
+                if (o.levelName !== m.levelName) continue;
+                if (secKeyOf(o) !== mSec) continue;
+                if (isTrimmerBeam(o) !== mTrim) continue;
+                var uOth = unitVecFrom(o, viaNodeId);
+                if (!uOth) continue;
+                var dot = uCur[0] * uOth[0] + uCur[1] * uOth[1] + uCur[2] * uOth[2];
+                if (dot <= -0.999) cands.push(o);
+            }
+            return cands.length === 1 ? cands[0] : null;
+        }
+        var visitedBeam = Object.create(null);
+        var beamChains = [];
+        var brokenChains = [];
+        var byLz = Object.create(null);
+        members.forEach(function (m) {
+            if (!isDesignBeam(m) || visitedBeam[m.id]) return;
+            var chain = [m];
+            visitedBeam[m.id] = true;
+            var cur = m, curEnd = m.n2;
+            while (true) {
+                var nxt = canContinueAtNode(cur, curEnd);
+                if (!nxt || visitedBeam[nxt.id]) break;
+                visitedBeam[nxt.id] = true;
+                chain.push(nxt);
+                curEnd = (nxt.n1 === curEnd) ? nxt.n2 : nxt.n1;
+                cur = nxt;
+            }
+            var endNodeId = curEnd;
+            cur = m;
+            var curStart = m.n1;
+            while (true) {
+                var prv = canContinueAtNode(cur, curStart);
+                if (!prv || visitedBeam[prv.id]) break;
+                visitedBeam[prv.id] = true;
+                chain.unshift(prv);
+                curStart = (prv.n1 === curStart) ? prv.n2 : prv.n1;
+                cur = prv;
+            }
+            var startNodeId = curStart;
+            var nA = nodeById[startNodeId], nB = nodeById[endNodeId];
+            if (nA && nB) {
+                var shouldSwap = (nB.y < nA.y - 1e-4) ||
+                    (Math.abs(nB.y - nA.y) <= 1e-4 && (nB.x < nA.x - 1e-4 || (Math.abs(nB.x - nA.x) <= 1e-4 && nB.z < nA.z - 1e-4)));
+                if (shouldSwap) {
+                    var tmpN = startNodeId; startNodeId = endNodeId; endNodeId = tmpN;
+                    nA = nodeById[startNodeId]; nB = nodeById[endNodeId];
+                }
+            }
+            var totalLen = (nA && nB)
+                ? r(Math.hypot(nB.x - nA.x, nB.y - nA.y, nB.z - nA.z), 3)
+                : r(chain.reduce(function (s, seg) { return s + seg.length; }, 0), 3);
+            var segIds = chain.map(function (seg) { return seg.id; });
+            var isBroken = segIds.length > 1;
+            var chObj = { dj1: startNodeId, dj2: endNodeId, lz: totalLen, memberIds: segIds, isBroken: isBroken, kind: m.kind, levelName: m.levelName };
+            beamChains.push(chObj);
+            if (isBroken) brokenChains.push(chObj);
+            var lzKey = fmtNum(totalLen, 3);
+            if (!byLz[lzKey]) byLz[lzKey] = [];
+            chain.forEach(function (seg) {
+                seg.designLz = totalLen;
+                seg.designDj1 = startNodeId;
+                seg.designDj2 = endNodeId;
+                seg.chainMembers = segIds;
+                seg.isSplitChain = isBroken;
+                byLz[lzKey].push(seg.id);
+            });
+        });
+        var lzKeys = Object.keys(byLz).sort(function (a, b) { return Number(a) - Number(b); });
+        if (lzKeys.length > 0) {
+            out.push('* Effective major-axis length (LZ) based on continuous beam span');
+            lzKeys.forEach(function (lk) {
+                out.push('LZ ' + lk + ' MEMB ' + wrapStaadList(byLz[lk]));
+            });
+        }
+        if (brokenChains.length > 0) {
+            out.push('* Split/broken beam deflection reference joints (DJ1 & DJ2 across intersections)');
+            brokenChains.forEach(function (ch) {
+                var listStr = wrapStaadList(ch.memberIds);
+                out.push('DJ1 ' + ch.dj1 + ' MEMB ' + listStr);
+                out.push('DJ2 ' + ch.dj2 + ' MEMB ' + listStr);
+            });
+        }
+        var brokenMemberCount = brokenChains.reduce(function (s, ch) { return s + ch.memberIds.length; }, 0);
+
         // FYLD per role
         var byFy = Object.create(null);
         members.forEach(function (m) {
@@ -2393,8 +2658,9 @@
             },
             bracingLevelsSummary: bracingLevelsSummary,
             bracingAngleReport: bracingAngleReport,
+            beamDesignParams: { totalChains: beamChains.length, brokenChains: brokenChains.length, brokenMembers: brokenMemberCount },
             trussSummary: trussSummary,
-            steppedSummary: { enabled: scEnabled, count: steppedColCount, stepElevM: scStepElev, eccMm: r(scEccMm, 1), side: scCfg.stepSide || 'inner' },
+            steppedSummary: { enabled: scEnabled, count: steppedColCount, stepElevM: scStepElev, eccMm: r(scEccMm, 1), side: scSide },
             claddingZone: claddingZone,
             supportCmd: effectiveSupportCmd,
             openings: activeOpenings,

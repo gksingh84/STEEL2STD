@@ -207,7 +207,44 @@
                 </div>
             </div>
             <div class="card">
-                <div class="card-header"><h3>Secondary Beams, Bracing System, Supports &amp; Design Parameters</h3></div>
+                <div class="card-header">
+                    <h3>Stepped Columns (Reduced Column Depth Above Elevation)</h3>
+                    <span class="tag tag-slate" id="sc-summary-tag">Disabled</span>
+                </div>
+                <div class="card-body">
+                    <div class="grid-4">
+                        <div class="field"><label>Enable Stepped Columns</label>
+                            <select id="sc-enabled"><option value="false">Disabled</option><option value="true">Enabled</option></select>
+                        </div>
+                        <div class="field"><label title="Elevation (m) where column depth steps down to Upper Column section">Step Elevation (m)</label>
+                            <input type="number" step="0.25" id="sc-elev" value="12.0">
+                        </div>
+                        <div class="field"><label title="Outward shifts upper shaft toward exterior flange; Inward shifts toward interior flange; Center keeps concentric">Alignment at Step</label>
+                            <select id="sc-side">
+                                <option value="outer">Flush Outer Flange (Shift Outward)</option>
+                                <option value="inner">Flush Inner Flange (Shift Inward)</option>
+                                <option value="center">Concentric (Centerline Aligned)</option>
+                            </select>
+                        </div>
+                        <div class="field"><label>Apply Stepped Section To</label>
+                            <select id="sc-apply">
+                                <option value="outer_z">Outer Z-Rows (e.g. A &amp; C)</option>
+                                <option value="grid_picker">Select Grids / Rows</option>
+                                <option value="all">All Columns</option>
+                                <option value="custom">Custom Column Keys</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="sc-grid-picker" style="display:none;margin-top:8px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;"></div>
+                    <div id="sc-custom-wrap" style="display:none;margin-top:8px;" class="field">
+                        <label>Custom Column Keys (comma-separated, e.g. <code>1-A, 2-A, 1-C</code>)</label>
+                        <input type="text" id="sc-custom-cols" placeholder="e.g. 1-A, 2-A, 3-A, 1-C, 2-C, 3-C">
+                    </div>
+                    <div style="margin-top:8px;font-size:11.5px;color:#475569;">Assign the reduced upper shaft profile in the <strong>Upper Column (Stepped)</strong> row of <em>Member Section &amp; Yield Grade Assignments</em> above. Beams, deck plates, bracings, and roof trusses above the step automatically adjust to the shifted upper column centerlines.</div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>Secondary Beams</h3></div>
                 <div class="card-body">
                     <div class="grid-4">
                         <div class="field"><label>Model Secondary Beams</label>
@@ -221,15 +258,13 @@
                         <div class="field"><label>Pin-Release Sec. Beams (MY MZ)</label>
                             <select id="fr-sec-rel"><option value="true">Yes (Pinned Ends)</option><option value="false">No (Moment)</option></select>
                         </div>
-                        <div class="field"><label>Support Type</label>
-                            <select id="fr-sup-type">
-                                <option value="ENFORCED BUT MZ">ENFORCED BUT MZ (Released MZ)</option>
-                                <option value="FIXED">FIXED (All 6 DOFs Restrained)</option>
-                                <option value="PINNED">PINNED (Released MX MY MZ)</option>
-                                <option value="FIXED BUT">FIXED BUT (Custom DOF Release)</option>
-                                <option value="ENFORCED BUT">ENFORCED BUT (Custom DOF Release)</option>
-                            </select>
-                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>Bracings</h3></div>
+                <div class="card-body">
+                    <div class="grid-4">
                         <div class="field"><label>Vertical Bracing Type</label>
                             <select id="fr-br-type"><option value="x_brace">X-Bracing (MEMBER TRUSS)</option><option value="chevron">Chevron / V-Bracing</option><option value="none">None</option></select>
                         </div>
@@ -253,12 +288,25 @@
                         <div class="field"><label title="Applied below ALL floor &amp; roof levels (full or partial bays) — default 250 mm">H-Brace Drop below TOS (mm)</label>
                             <input type="number" step="25" min="0" id="fr-h-drop" placeholder="250">
                         </div>
-                        <div class="field"><label>Deck / Grating Plates</label>
-                            <select id="fr-deck-on"><option value="true">Enabled (ZEROCONCRETE)</option><option value="false">Disabled</option></select>
+                    </div>
+                    <div id="fr-brace-grid-picker" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;"></div>
+                    <div id="fr-hbrace-grid-picker" style="margin-top:8px;padding:6px 10px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;font-size:11.5px;"></div>
+                    <div id="fr-h-brace-summary" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;color:#334155;"></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>Supports</h3></div>
+                <div class="card-body">
+                    <div class="grid-4">
+                        <div class="field"><label>Support Type</label>
+                            <select id="fr-sup-type">
+                                <option value="ENFORCED BUT MZ">ENFORCED BUT MZ (Released MZ)</option>
+                                <option value="FIXED">FIXED (All 6 DOFs Restrained)</option>
+                                <option value="PINNED">PINNED (Released MX MY MZ)</option>
+                                <option value="FIXED BUT">FIXED BUT (Custom DOF Release)</option>
+                                <option value="ENFORCED BUT">ENFORCED BUT (Custom DOF Release)</option>
+                            </select>
                         </div>
-                        <div class="field"><label>DFF Limit (Beams)</label><input type="number" id="fr-dff-beam"></div>
-                        <div class="field"><label>CMZ Factor</label><input type="number" step="0.05" id="fr-cmz"></div>
-                        <div class="field"><label>TRACK Level</label><select id="fr-track"><option value="0">0 (Compact)</option><option value="1">1</option><option value="2">2 (Detailed)</option></select></div>
                     </div>
                     <div id="fr-sup-custom-wrap" style="display:none;margin-top:10px;padding:8px 10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;font-size:12px;">
                         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
@@ -272,9 +320,19 @@
                             <span class="tag tag-amber" id="fr-sup-preview"></span>
                         </div>
                     </div>
-                    <div id="fr-brace-grid-picker" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;"></div>
-                    <div id="fr-hbrace-grid-picker" style="margin-top:10px;padding:8px 10px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;font-size:11.5px;"></div>
-                    <div id="fr-h-brace-summary" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;color:#334155;"></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>Design Parameters</h3></div>
+                <div class="card-body">
+                    <div class="grid-4">
+                        <div class="field"><label>Deck / Grating Plates</label>
+                            <select id="fr-deck-on"><option value="true">Enabled (ZEROCONCRETE)</option><option value="false">Disabled</option></select>
+                        </div>
+                        <div class="field"><label>DFF Limit (Beams)</label><input type="number" id="fr-dff-beam"></div>
+                        <div class="field"><label>CMZ Factor</label><input type="number" step="0.05" id="fr-cmz"></div>
+                        <div class="field"><label>TRACK Level</label><select id="fr-track"><option value="0">0 (Compact)</option><option value="1">1</option><option value="2">2 (Detailed)</option></select></div>
+                    </div>
                 </div>
             </div>
             <div class="card">
@@ -317,46 +375,30 @@
                         <div class="field"><label title="Optional comma-separated exact spacings between truss members along Z (e.g. 2, 2.5, 2.5, 2.5, 2.5, 2)">Custom Panel Spacings (Z, m)</label>
                             <input type="text" id="tr-custom-spacings" placeholder="e.g. 2, 2.5, 2.5, 2">
                         </div>
+                        <div class="field"><label title="Diagonal X-bracing between adjacent trusses at top-chord main panel points">X-Bracing — Top Chord</label>
+                            <select id="tr-xbrace-top"><option value="true">Enabled</option><option value="false">Disabled</option></select>
+                        </div>
+                        <div class="field"><label title="Diagonal X-bracing between adjacent trusses at bottom-chord main panel points">X-Bracing — Bottom Chord</label>
+                            <select id="tr-xbrace-bot"><option value="false">Disabled</option><option value="true">Enabled</option></select>
+                        </div>
+                        <div class="field"><label title="Horizontal longitudinal ties along full building length at top-chord main points (auto-skips where purlin exists)">Ties — Top Chord (All Bays)</label>
+                            <select id="tr-tie-top"><option value="true">Enabled</option><option value="false">Disabled</option></select>
+                        </div>
+                        <div class="field"><label title="Horizontal longitudinal ties along full building length at bottom-chord interior main points">Ties — Bottom Chord (All Bays)</label>
+                            <select id="tr-tie-bot"><option value="false">Disabled</option><option value="true">Enabled</option></select>
+                        </div>
+                        <div class="field"><label title="Cross (X) bracing goes in Braced X-Bays only by default; horizontal longitudinal ties always span all trusses along building length">Cross Bracing Bays</label>
+                            <select id="tr-plan-brace-bays">
+                                <option value="braced">Braced X-Bays Only (Ties All Bays)</option>
+                                <option value="all">All Truss-to-Truss Bays</option>
+                            </select>
+                        </div>
                         <div class="field"><label>Active Truss Sections</label>
-                            <div style="font-size:11px;color:#475569;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px;">Chords: Sec. Beam · Webs: V-Brace (<code>TRUSS</code>) · Purlins: <b>Roof Purlins</b> row above</div>
+                            <div style="font-size:11px;color:#475569;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px;">Chords: Sec. Beam · Webs: V-Brace (<code>TRUSS</code>) · Plan Brace: H-Brace · Purlins: <b>Roof Purlins</b></div>
                         </div>
                     </div>
                     <div id="tr-xgrid-picker" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;"></div>
                     <div id="tr-svg-preview" style="margin-top:10px;padding:8px;background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;overflow-x:auto;"></div>
-                </div>
-            </div>
-            <div class="card">
-                <div class="card-header">
-                    <h3>Stepped Columns (Reduced Column Depth Above Elevation)</h3>
-                    <span class="tag tag-slate" id="sc-summary-tag">Disabled</span>
-                </div>
-                <div class="card-body">
-                    <div class="grid-4">
-                        <div class="field"><label>Enable Stepped Columns</label>
-                            <select id="sc-enabled"><option value="false">Disabled</option><option value="true">Enabled</option></select>
-                        </div>
-                        <div class="field"><label title="Elevation (m) where column depth steps down to Upper Column section">Step Elevation (m)</label>
-                            <input type="number" step="0.25" id="sc-elev" value="12.0">
-                        </div>
-                        <div class="field"><label title="Inner = outer flange stays flush (standard EOT crane stepped column); Center = concentric">Alignment at Step</label>
-                            <select id="sc-side">
-                                <option value="inner">Flush Outer Flange (Shift Inward)</option>
-                                <option value="center">Concentric (Centerline Aligned)</option>
-                            </select>
-                        </div>
-                        <div class="field"><label>Apply Stepped Section To</label>
-                            <select id="sc-apply">
-                                <option value="outer_z">Outer Z-Rows (e.g. A &amp; C)</option>
-                                <option value="all">All Columns</option>
-                                <option value="custom">Custom Column Keys</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div id="sc-custom-wrap" style="display:none;margin-top:8px;" class="field">
-                        <label>Custom Column Keys (comma-separated, e.g. <code>1-A, 2-A, 1-C</code>)</label>
-                        <input type="text" id="sc-custom-cols" placeholder="e.g. 1-A, 2-A, 3-A, 1-C, 2-C, 3-C">
-                    </div>
-                    <div style="margin-top:8px;font-size:11.5px;color:#475569;">Assign the reduced upper shaft profile in the <strong>Upper Column (Stepped)</strong> row of <em>Member Section &amp; Yield Grade Assignments</em> above. Beams, deck plates, bracings, and roof trusses above the step automatically adjust to the shifted upper column centerlines.</div>
                 </div>
             </div>
         </section>

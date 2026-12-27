@@ -247,15 +247,14 @@
         }).join('');
 
         hBox.innerHTML =
-            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">' +
-                '<strong style="color:#0f766e;">Horizontal Bracing (Main Frame — Longitudinal X-Direction Only, no transverse Z struts)</strong>' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:5px;">' +
+                '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                    '<strong>Horizontal Bracing X-Grid Bays:</strong>' + hxHtml.join('') +
+                '</div>' +
                 '<span style="display:flex;gap:4px;">' +
                     '<button type="button" class="btn btn-sm" id="btn-hbr-all" style="padding:1px 7px;font-size:11px;">All Active</button>' +
                     '<button type="button" class="btn btn-sm" id="btn-hbr-clear" style="padding:1px 7px;font-size:11px;">Clear</button>' +
                 '</span>' +
-            '</div>' +
-            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">' +
-                '<strong>Horizontal Bracing X-Grid Bays:</strong>' + hxHtml.join('') +
             '</div>' +
             '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
                 '<strong>Horizontal Bracing Z-Grid Rows:</strong>' + hzHtml +
@@ -851,6 +850,10 @@
                 elevRow +
                 '<tr><th>Level</th><td>' + esc(mem.levelName || '—') + '</td></tr>' +
                 '<tr><th>Releases / Offset</th><td>' + esc(relStr) + ' · Offset: ' + esc(offStr) + '</td></tr>' +
+                (mem.designLz !== undefined ? ('<tr><th>Design Params (IS 800)</th><td><strong>LZ = ' + mem.designLz.toFixed(3) + ' m</strong>' +
+                    ' · <strong>DJ1 = N' + mem.designDj1 + '</strong> · <strong>DJ2 = N' + mem.designDj2 + '</strong>' +
+                    (mem.isSplitChain ? (' <span class="tag tag-amber">Split beam (' + mem.chainMembers.length + ' pcs: #' + mem.chainMembers.join(', #') + ')</span>') : ' <span class="tag tag-slate">Single span</span>') +
+                    '</td></tr>') : '') +
             '</table>' +
             '<div style="font-size:12px;font-weight:700;margin:8px 0 5px;color:#0f172a;">Applied Loads (Dead, Live, Temperature &amp; Seismic) — ' + loads.length + ' entry/entries</div>' +
             loadsHtml,
@@ -982,11 +985,17 @@
         if ($('tr-purlin-spacing')) $('tr-purlin-spacing').value = tr.purlinSpacingM !== undefined ? tr.purlinSpacingM : 1.5;
         if ($('tr-member-spacing')) $('tr-member-spacing').value = tr.memberSpacingM !== undefined ? tr.memberSpacingM : '';
         if ($('tr-custom-spacings')) $('tr-custom-spacings').value = tr.customPanelSpacings || '';
+        var legPM = tr.planBracing || 'top';
+        if ($('tr-xbrace-top')) $('tr-xbrace-top').value = String(tr.xBraceTop !== undefined ? Boolean(tr.xBraceTop) : (legPM === 'top' || legPM === 'both'));
+        if ($('tr-xbrace-bot')) $('tr-xbrace-bot').value = String(tr.xBraceBot !== undefined ? Boolean(tr.xBraceBot) : (legPM === 'bottom' || legPM === 'both'));
+        if ($('tr-tie-top')) $('tr-tie-top').value = String(tr.tieTop !== undefined ? Boolean(tr.tieTop) : (legPM === 'top' || legPM === 'both'));
+        if ($('tr-tie-bot')) $('tr-tie-bot').value = String(tr.tieBot !== undefined ? Boolean(tr.tieBot) : (legPM === 'bottom' || legPM === 'both'));
+        if ($('tr-plan-brace-bays')) $('tr-plan-brace-bays').value = tr.planBracingBays || 'braced';
 
         var scCfg = p.steppedColumn || {};
         if ($('sc-enabled')) $('sc-enabled').value = String(Boolean(scCfg.enabled));
         if ($('sc-elev')) $('sc-elev').value = scCfg.stepElevM !== undefined ? scCfg.stepElevM : 12.0;
-        if ($('sc-side')) $('sc-side').value = scCfg.stepSide || 'inner';
+        if ($('sc-side')) $('sc-side').value = scCfg.stepSide || 'outer';
         if ($('sc-apply')) $('sc-apply').value = scCfg.applyGrids || 'outer_z';
         if ($('sc-custom-cols')) $('sc-custom-cols').value = scCfg.customCols || '';
         renderSteppedColUI();
@@ -1428,7 +1437,7 @@
         if (sumTag && m && m.trussSummary) {
             var ts = m.trussSummary;
             if (!ts.enabled) { sumTag.textContent = 'Disabled'; sumTag.className = 'tag tag-slate'; }
-            else { sumTag.textContent = ts.count + ' trusses · ' + ts.members + ' mems (' + ts.purlins + ' purlins @ ' + ts.purlinSpacingM + 'm)' + (ts.isMainRoof ? ' · Main Roof beams/slab omitted' : ''); sumTag.className = 'tag tag-green'; }
+            else { sumTag.textContent = ts.count + ' trusses · ' + ts.members + ' mems (' + ts.purlins + ' purlins @ ' + ts.purlinSpacingM + 'm' + (ts.planXBraces ? ', ' + ts.planXBraces + ' X-braces' : '') + (ts.planTies ? ', ' + ts.planTies + ' ties' : '') + ')' + (ts.isMainRoof ? ' · Main Roof beams/slab omitted' : ''); sumTag.className = 'tag tag-green'; }
         }
         var xBox = $('tr-xgrid-picker');
         if (xBox && m) {
@@ -1556,14 +1565,78 @@
 
     function renderSteppedColUI() {
         var scCfg = state.project.steppedColumn || {};
+        var m = state.model;
         var wrap = $('sc-custom-wrap');
         if (wrap) wrap.style.display = (scCfg.applyGrids === 'custom') ? 'block' : 'none';
+        var gp = $('sc-grid-picker');
+        if (gp) {
+            var showGP = (scCfg.applyGrids === 'grid_picker');
+            gp.style.display = showGP ? 'block' : 'none';
+            if (showGP && m) {
+                var rawX = String(scCfg.xGrids || '').trim();
+                var noneX = rawX.toUpperCase() === 'NONE';
+                var listX = (!rawX || noneX) ? [] : rawX.split(/[\s,;]+/).map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean);
+                var allX = !rawX;
+                var rawZ = String(scCfg.zRows || '').trim();
+                var noneZ = rawZ.toUpperCase() === 'NONE';
+                var listZ = (!rawZ || noneZ) ? [] : rawZ.split(/[\s,;]+/).map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean);
+                var allZ = !rawZ;
+                var xPills = m.xLabels.map(function (lbl) {
+                    var u = String(lbl).trim().toUpperCase();
+                    var chk = !noneX && (allX || listX.indexOf(u) !== -1);
+                    return '<label class="tag ' + (chk ? 'tag-blue' : 'tag-slate') + '" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">' +
+                        '<input type="checkbox" class="chk-sc-xgrid" value="' + esc(lbl) + '"' + (chk ? ' checked' : '') + ' style="width:12px;height:12px;margin:0;cursor:pointer;">' +
+                        '<span>Grid ' + esc(lbl) + '</span></label>';
+                }).join('');
+                var zPills = m.zLabels.map(function (lbl) {
+                    var u = String(lbl).trim().toUpperCase();
+                    var chk = !noneZ && (allZ || listZ.indexOf(u) !== -1);
+                    return '<label class="tag ' + (chk ? 'tag-green' : 'tag-slate') + '" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">' +
+                        '<input type="checkbox" class="chk-sc-zrow" value="' + esc(lbl) + '"' + (chk ? ' checked' : '') + ' style="width:12px;height:12px;margin:0;cursor:pointer;">' +
+                        '<span>Row ' + esc(lbl) + '</span></label>';
+                }).join('');
+                gp.innerHTML =
+                    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">' +
+                        '<strong>Stepped Columns — X-Grid Lines:</strong>' +
+                        '<span style="display:flex;gap:4px;"><button type="button" class="btn btn-sm" id="btn-sc-xall" style="padding:1px 7px;font-size:11px;">All X</button><button type="button" class="btn btn-sm" id="btn-sc-xnone" style="padding:1px 7px;font-size:11px;">Clear X</button></span>' +
+                    '</div>' +
+                    '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">' + xPills + '</div>' +
+                    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">' +
+                        '<strong>Stepped Columns — Z-Grid Rows:</strong>' +
+                        '<span style="display:flex;gap:4px;"><button type="button" class="btn btn-sm" id="btn-sc-zall" style="padding:1px 7px;font-size:11px;">All Z</button><button type="button" class="btn btn-sm" id="btn-sc-znone" style="padding:1px 7px;font-size:11px;">Clear Z</button></span>' +
+                    '</div>' +
+                    '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + zPills + '</div>' +
+                    '<div style="margin-top:6px;font-size:10.5px;color:#64748b;">Note: Outward/Inward flange shift applies to outer perimeter Z-rows; interior rows stay concentric.</div>';
+                gp.querySelectorAll('.chk-sc-xgrid').forEach(function (chk) {
+                    chk.onchange = function () {
+                        var picked = [];
+                        gp.querySelectorAll('.chk-sc-xgrid:checked').forEach(function (c) { picked.push(c.value); });
+                        if (!state.project.steppedColumn) state.project.steppedColumn = {};
+                        state.project.steppedColumn.xGrids = picked.length === 0 ? 'NONE' : (picked.length === m.xLabels.length ? '' : picked.join(', '));
+                        rebuild(true);
+                    };
+                });
+                gp.querySelectorAll('.chk-sc-zrow').forEach(function (chk) {
+                    chk.onchange = function () {
+                        var picked = [];
+                        gp.querySelectorAll('.chk-sc-zrow:checked').forEach(function (c) { picked.push(c.value); });
+                        if (!state.project.steppedColumn) state.project.steppedColumn = {};
+                        state.project.steppedColumn.zRows = picked.length === 0 ? 'NONE' : (picked.length === m.zLabels.length ? '' : picked.join(', '));
+                        rebuild(true);
+                    };
+                });
+                if ($('btn-sc-xall')) $('btn-sc-xall').onclick = function () { state.project.steppedColumn.xGrids = ''; rebuild(true); };
+                if ($('btn-sc-xnone')) $('btn-sc-xnone').onclick = function () { state.project.steppedColumn.xGrids = 'NONE'; rebuild(true); };
+                if ($('btn-sc-zall')) $('btn-sc-zall').onclick = function () { state.project.steppedColumn.zRows = ''; rebuild(true); };
+                if ($('btn-sc-znone')) $('btn-sc-znone').onclick = function () { state.project.steppedColumn.zRows = 'NONE'; rebuild(true); };
+            }
+        }
         var tag = $('sc-summary-tag');
-        var m = state.model;
         if (tag && m && m.steppedSummary) {
             var ss = m.steppedSummary;
+            var sideLbl = ss.side === 'outer' ? 'outward' : (ss.side === 'inner' ? 'inward' : 'center');
             if (!ss.enabled) { tag.textContent = 'Disabled'; tag.className = 'tag tag-slate'; }
-            else { tag.textContent = ss.count + ' stepped cols @ EL ' + ss.stepElevM + 'm (e=' + ss.eccMm + 'mm)'; tag.className = 'tag tag-green'; }
+            else { tag.textContent = ss.count + ' stepped cols @ EL ' + ss.stepElevM + 'm (e=' + ss.eccMm + 'mm ' + sideLbl + ')'; tag.className = 'tag tag-green'; }
         }
     }
 
@@ -2541,7 +2614,7 @@
         $('fr-track').onchange = function (e) { state.project.framing.track = parseInt(e.target.value, 10) || 0; rebuild(false); };
 
         // Transverse Roof Truss bindings
-        function ensureTruss() { if (!state.project.truss) state.project.truss = { enabled: false, type: 'howe', targetLevelId: '', riseM: 2.5, panels: 8, xGrids: '', includePurlins: true, purlinSpacingM: 1.5 }; return state.project.truss; }
+        function ensureTruss() { if (!state.project.truss) state.project.truss = { enabled: false, type: 'howe', targetLevelId: '', riseM: 2.5, panels: 8, xGrids: '', includePurlins: true, purlinSpacingM: 1.5, xBraceTop: true, xBraceBot: false, tieTop: true, tieBot: false, planBracingBays: 'braced' }; return state.project.truss; }
         if ($('tr-enabled')) $('tr-enabled').onchange = function (e) { ensureTruss().enabled = (e.target.value === 'true'); rebuild(true); };
         if ($('tr-type')) $('tr-type').onchange = function (e) { ensureTruss().type = e.target.value; rebuild(true); };
         if ($('tr-level')) $('tr-level').onchange = function (e) { ensureTruss().targetLevelId = e.target.value; rebuild(true); };
@@ -2551,9 +2624,14 @@
         if ($('tr-purlin-spacing')) $('tr-purlin-spacing').oninput = function (e) { ensureTruss().purlinSpacingM = Math.max(0.4, Number(e.target.value) || 1.5); rebuild(true); };
         if ($('tr-member-spacing')) $('tr-member-spacing').oninput = function (e) { ensureTruss().memberSpacingM = e.target.value === '' ? '' : Math.max(0.4, Number(e.target.value) || 2.5); rebuild(true); };
         if ($('tr-custom-spacings')) $('tr-custom-spacings').oninput = function (e) { ensureTruss().customPanelSpacings = e.target.value; rebuild(true); };
+        if ($('tr-xbrace-top')) $('tr-xbrace-top').onchange = function (e) { ensureTruss().xBraceTop = (e.target.value === 'true'); rebuild(true); };
+        if ($('tr-xbrace-bot')) $('tr-xbrace-bot').onchange = function (e) { ensureTruss().xBraceBot = (e.target.value === 'true'); rebuild(true); };
+        if ($('tr-tie-top')) $('tr-tie-top').onchange = function (e) { ensureTruss().tieTop = (e.target.value === 'true'); rebuild(true); };
+        if ($('tr-tie-bot')) $('tr-tie-bot').onchange = function (e) { ensureTruss().tieBot = (e.target.value === 'true'); rebuild(true); };
+        if ($('tr-plan-brace-bays')) $('tr-plan-brace-bays').onchange = function (e) { ensureTruss().planBracingBays = e.target.value; rebuild(true); };
 
         // Stepped Column bindings
-        function ensureStepped() { if (!state.project.steppedColumn) state.project.steppedColumn = { enabled: false, stepElevM: 12.0, stepSide: 'inner', applyGrids: 'outer_z', customCols: '' }; return state.project.steppedColumn; }
+        function ensureStepped() { if (!state.project.steppedColumn) state.project.steppedColumn = { enabled: false, stepElevM: 12.0, stepSide: 'outer', applyGrids: 'outer_z', xGrids: '', zRows: '', customCols: '' }; return state.project.steppedColumn; }
         if ($('sc-enabled')) $('sc-enabled').onchange = function (e) { ensureStepped().enabled = (e.target.value === 'true'); rebuild(true); };
         if ($('sc-elev')) $('sc-elev').oninput = function (e) { ensureStepped().stepElevM = Number(e.target.value) || 12.0; rebuild(true); };
         if ($('sc-side')) $('sc-side').onchange = function (e) { ensureStepped().stepSide = e.target.value; rebuild(true); };
