@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STEEL2STD — Steel Building STAAD.Pro Model Generator</title>
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <div class="brand-icon">S</div>
+            <div>
+                <h1>STEEL2STD</h1>
+                <small>Industrial Steel Building STAAD.Pro Model Generator · IS 800:2007 / IS 875 / IS 1893 (100% Offline)</small>
+            </div>
+        </div>
+        <div class="btn-group">
+            <button class="btn btn-sm" id="btn-top-sample">Load Gypsum Sample</button>
+            <button class="btn btn-sm" id="btn-top-save">Save JSON</button>
+            <button class="btn btn-sm" id="btn-top-load">Load JSON</button>
+            <button class="btn btn-sm btn-success" id="btn-top-dl-std">⬇ Download .STD</button>
+            <input type="file" id="json-file-input" accept=".json" style="display:none;">
+        </div>
+    </header>
+
+    <nav class="tabs" id="main-tabs">
+        <button class="tab-btn active" data-tab="setup">1. Project Setup</button>
+        <button class="tab-btn" data-tab="geometry">2. Grids &amp; Levels</button>
+        <button class="tab-btn" data-tab="sections">3. Steel Sections &amp; UPT</button>
+        <button class="tab-btn" data-tab="framing">4. Framing &amp; Bracing</button>
+        <button class="tab-btn" data-tab="loads">5. Load Calculations</button>
+        <button class="tab-btn" data-tab="preview3d">6. 3D Steel Preview</button>
+        <button class="tab-btn" data-tab="export">7. STAAD File (.STD) &amp; UPT</button>
+    </nav>
+
+    <main class="workspace">
+        <!-- 1. PROJECT SETUP -->
+        <section class="tab-panel active" id="tab-setup">
+            <div class="kpi-row" id="kpi-overview"></div>
+            <div class="card">
+                <div class="card-header">
+                    <h3>Project Information &amp; Units</h3>
+                    <div class="btn-group">
+                        <button class="btn btn-sm btn-primary" id="btn-setup-sample">Load Gypsum Dewatering Sample</button>
+                        <button class="btn btn-sm" id="btn-setup-blank">Start Blank Project</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="grid-3">
+                        <div class="field"><label>Project Name</label><input type="text" id="p-name"></div>
+                        <div class="field"><label>Client / Plant</label><input type="text" id="p-client"></div>
+                        <div class="field"><label>Document / Revision No.</label><input type="text" id="p-docno"></div>
+                        <div class="field"><label>Output STAAD Filename</label><input type="text" id="p-outfile"></div>
+                        <div class="field"><label>Force Unit</label>
+                            <select id="p-force-unit">
+                                <option value="MTON">MTON (Metric Ton — matches Gypsum ref)</option>
+                                <option value="KN">KN (Kilonewton)</option>
+                            </select>
+                        </div>
+                        <div class="field"><label>Steel Modulus E (T/m²)</label><input type="number" id="m-steel-e" step="100000"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>Reference Standards &amp; Capabilities</h3><span class="tag tag-blue">100% Offline</span></div>
+                <div class="card-body">
+                    <div class="grid-3" style="font-size:12px;color:#334155;line-height:1.55;">
+                        <div><strong>Structural Modeling</strong><br>Multi-bay steel frames, built-up I/box UPT sections, NPB &amp; ISMB/ISMC/LD angles, vertical X/chevron bracings with <code>MEMBER OFFSET</code> &amp; <code>MEMBER TRUSS</code>, main-frame &amp; floor/roof plan horizontal bracings (250 mm below floor TOS for V-bracing), composite deck plates, and Main/Other Roof stopping.</div>
+                        <div><strong>Complete Load Calculations</strong><br>Roof/floor composite deck DL, external cladding (sheet + runners + posts + supporting beams + eccentric column moments), monorail hoists, EOT crane wheel &amp; surge loads, IS 875 Pt 3 dynamic wind check, IS 1893:2016 2%-damping seismic spectrum, and temperature.</div>
+                        <div><strong>STAAD.Pro Export</strong><br>Generates complete <code>.STD</code> input file + ready-to-download <code>.TXT</code> User Table (<code>UPT</code>) files matching <em>Gypsum Dewatering Building</em> conventions: <code>ENFORCED BUT MZ</code> supports, <code>FYLD</code> grades, <code>DFF</code>, <code>CMZ</code>, <code>CHECK CODE ALL</code>, and <code>STEEL TAKE OFF ALL</code>.</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. GRIDS & LEVELS -->
+        <section class="tab-panel" id="tab-geometry">
+            <div class="card">
+                <div class="card-header"><h3>Building Grid Coordinates (metres)</h3><span class="tag tag-blue" id="grid-dim-badge"></span></div>
+                <div class="card-body">
+                    <div class="grid-2">
+                        <div class="field"><label>X-Direction Bay Spacings (m, comma-separated)</label><input type="text" id="g-x-sp"></div>
+                        <div class="field"><label>X-Grid Labels (comma-separated)</label><input type="text" id="g-x-lbl"></div>
+                        <div class="field"><label>Z-Direction Bay Spacings (m, comma-separated)</label><input type="text" id="g-z-sp"></div>
+                        <div class="field"><label>Z-Grid Labels (comma-separated)</label><input type="text" id="g-z-lbl"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header">
+                    <h3>Structural Levels &amp; Deck / Roof Ranges</h3>
+                    <button class="btn btn-sm btn-primary" id="btn-add-level">+ Add Level</button>
+                </div>
+                <div class="card-body" style="padding:0;overflow-x:auto;">
+                    <table class="data-table" id="levels-table">
+                        <thead>
+                            <tr>
+                                <th style="width:42px;">Use</th>
+                                <th>Level Name</th>
+                                <th style="width:125px;">Category</th>
+                                <th style="width:130px;">Roof Type</th>
+                                <th style="width:95px;">Elev (m)</th>
+                                <th style="width:65px;">Beams?</th>
+                                <th style="width:65px;">Deck?</th>
+                                <th style="width:85px;">Thk (mm)</th>
+                                <th style="width:95px;">X Range</th>
+                                <th style="width:95px;">Z Range</th>
+                                <th style="width:55px;">Del</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                    <div id="levels-range-summary" style="padding:8px 14px;font-size:11.5px;color:#475569;border-top:1px solid #e2e8f0;background:#f8fafc;"></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header">
+                    <h3>Floor &amp; Roof Openings (Cutouts)</h3>
+                    <div class="btn-group">
+                        <button class="btn btn-sm" id="btn-pick-opening-grid" title="Click two opposite grid intersections on the Plan Grid Schematic below">⌖ Pick On Grid</button>
+                        <button class="btn btn-sm btn-primary" id="btn-add-opening">+ Add Opening</button>
+                    </div>
+                </div>
+                <div class="card-body" style="padding:0;overflow-x:auto;">
+                    <table class="data-table" id="openings-table">
+                        <thead>
+                            <tr>
+                                <th style="width:42px;">Use</th>
+                                <th>Opening Label</th>
+                                <th style="width:180px;">Target Level</th>
+                                <th style="width:85px;">X1 (m)</th>
+                                <th style="width:85px;">X2 (m)</th>
+                                <th style="width:85px;">Z1 (m)</th>
+                                <th style="width:85px;">Z2 (m)</th>
+                                <th style="width:85px;">Trim Beams?</th>
+                                <th style="width:68px;">Grid</th>
+                                <th style="width:66px;">Copy</th>
+                                <th style="width:55px;">Del</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                    <div id="openings-empty-note" style="padding:10px 14px;font-size:12px;color:#64748b;">No openings added. Click <strong>⌖ Pick On Grid</strong> to select two opposite grid intersections on the plan below, or click <strong>+ Add Opening</strong> to enter coordinates manually.</div>
+                </div>
+            </div>
+            <div class="card" id="card-plan-schematic">
+                <div class="card-header">
+                    <h3 id="plan-schematic-title">Plan Grid Schematic (X–Z) — Click Columns to Edit Height</h3>
+                    <div class="btn-group">
+                        <button class="btn btn-sm" id="btn-toggle-plan-col-panel" title="Show or hide the Selected / Deleted Columns &amp; Height Overrides panel">▸ Show Col Panel</button>
+                        <button class="btn btn-sm" id="btn-plan-sel-all">All</button>
+                        <button class="btn btn-sm" id="btn-plan-sel-clear">Clear</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div id="plan-pick-opening-banner" style="display:none;margin-bottom:8px;padding:8px 12px;border-radius:6px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:12px;"></div>
+                    <div id="svg-plan" style="overflow:auto;min-height:360px;background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;padding:6px;"></div>
+                    <div id="plan-col-height-panel" style="display:none;margin-top:10px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;"></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>Elevation Profile Schematic (Y)</h3></div>
+                <div class="card-body" id="svg-elev" style="overflow:auto;"></div>
+            </div>
+        </section>
+
+        <!-- 3. STEEL SECTIONS & UPT -->
+        <section class="tab-panel" id="tab-sections">
+            <div class="card">
+                <div class="card-header"><h3>Built-Up Wide-Flange / Box Section Calculator (STAAD User Table .TXT)</h3><span class="tag tag-green">UNIT METER MTON</span></div>
+                <div class="card-body">
+                    <div class="grid-4">
+                        <div class="field"><label>Section Type</label>
+                            <select id="upt-kind"><option value="i">Built-Up Wide-Flange I</option><option value="box">Welded Built-Up Box</option></select>
+                        </div>
+                        <div class="field"><label>Profile Name (optional)</label><input type="text" id="upt-name" placeholder="e.g. 9004502525"></div>
+                        <div class="field"><label>Total Depth D (mm)</label><input type="number" id="upt-d" value="900"></div>
+                        <div class="field"><label>Flange Width BF (mm)</label><input type="number" id="upt-bf" value="450"></div>
+                        <div class="field"><label>Flange Thk TF (mm)</label><input type="number" id="upt-tf" value="25"></div>
+                        <div class="field"><label>Web Thk TW (mm)</label><input type="number" id="upt-tw" value="25"></div>
+                        <div class="field" style="display:flex;align-items:flex-end;"><button class="btn btn-primary" id="btn-dl-single-upt" style="width:100%;">⬇ Download .TXT UPT</button></div>
+                    </div>
+                    <div id="upt-calc-result" style="margin-top:12px;"></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>Indian Rolled Steel Section Library (NPB, ISMB, ISMC FR, Double Angle LD)</h3></div>
+                <div class="card-body" style="padding:0;overflow-x:auto;">
+                    <table class="data-table" id="rolled-catalog-table">
+                        <thead><tr><th>Category</th><th>Section</th><th>STAAD Command</th><th>DB</th><th class="num">D (mm)</th><th class="num">BF (mm)</th><th class="num">Wt (kg/m)</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4. FRAMING & BRACING -->
+        <section class="tab-panel" id="tab-framing">
+            <div class="card">
+                <div class="card-header"><h3>Member Section &amp; Yield Grade Assignments (IS 800:2007)</h3></div>
+                <div class="card-body" style="padding:0;overflow-x:auto;">
+                    <table class="data-table" id="sec-assign-table">
+                        <thead><tr><th>Role</th><th style="width:95px;">Type</th><th>Name / STAAD Table</th><th style="width:75px;">D (mm)</th><th style="width:75px;">BF (mm)</th><th style="width:70px;">TF (mm)</th><th style="width:70px;">TW (mm)</th><th style="width:75px;">BETA°</th><th style="width:95px;">FYLD (T/m²)</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>Secondary Beams, Bracing System, Supports &amp; Design Parameters</h3></div>
+                <div class="card-body">
+                    <div class="grid-4">
+                        <div class="field"><label>Model Secondary Beams</label>
+                            <select id="fr-sec-on"><option value="true">Enabled (Optional)</option><option value="false">Disabled (Skip All)</option></select>
+                        </div>
+                        <div class="field"><label>Secondary Beam Direction</label>
+                            <select id="fr-sec-dir"><option value="Z">Along Z</option><option value="X">Along X</option><option value="both">Both X &amp; Z</option><option value="none">None</option></select>
+                        </div>
+                        <div class="field"><label>Sec. Beams Along Z (per X-Bay)</label><input type="number" id="fr-sec-cnt-z" min="0" max="20" title="Number of secondary beams running parallel to Z inside each X-bay"></div>
+                        <div class="field"><label>Sec. Beams Along X (per Z-Bay)</label><input type="number" id="fr-sec-cnt-x" min="0" max="20" title="Number of secondary beams running parallel to X inside each Z-bay"></div>
+                        <div class="field"><label>Pin-Release Sec. Beams (MY MZ)</label>
+                            <select id="fr-sec-rel"><option value="true">Yes (Pinned Ends)</option><option value="false">No (Moment)</option></select>
+                        </div>
+                        <div class="field"><label>Support Type</label>
+                            <select id="fr-sup-type">
+                                <option value="ENFORCED BUT MZ">ENFORCED BUT MZ (Released MZ)</option>
+                                <option value="FIXED">FIXED (All 6 DOFs Restrained)</option>
+                                <option value="PINNED">PINNED (Released MX MY MZ)</option>
+                                <option value="FIXED BUT">FIXED BUT (Custom DOF Release)</option>
+                                <option value="ENFORCED BUT">ENFORCED BUT (Custom DOF Release)</option>
+                            </select>
+                        </div>
+                        <div class="field"><label>Vertical Bracing Type</label>
+                            <select id="fr-br-type"><option value="x_brace">X-Bracing (MEMBER TRUSS)</option><option value="chevron">Chevron / V-Bracing</option><option value="none">None</option></select>
+                        </div>
+                        <div class="field"><label>Braced X-Bay Nos. (1-based)</label><input type="text" id="fr-br-bays" placeholder="e.g. 1, 7"></div>
+                        <div class="field"><label>Bracing Offset Z (±m)</label><input type="number" step="0.05" id="fr-br-offz"></div>
+                        <div class="field"><label title="Design rule keeping diagonal braces between 30° and 60° (~45° preferred)">Bracing Angle Rule</label>
+                            <select id="fr-br-angle-max">
+                                <option value="60">30°–60° Rule (~45° preferred)</option>
+                                <option value="45">Strict ≤ 45° (split &gt; 45°)</option>
+                            </select>
+                        </div>
+                        <div class="field"><label title="1) Below all floors &amp; roofs (-250 mm TOS), 2) Below partial-bay floors/roofs (-250 mm TOS), 3) Auto-split when vertical bracing exceeds angle rule">Main Frame H-Bracing</label>
+                            <select id="fr-mf-h-brace"><option value="true">Enabled</option><option value="false">Disabled</option></select>
+                        </div>
+                        <div class="field"><label>Floor Plan H-Bracing</label>
+                            <select id="fr-h-brace"><option value="true">Enabled</option><option value="false">Disabled</option></select>
+                        </div>
+                        <div class="field"><label>Floor Plan H-Bracing Levels</label>
+                            <select id="fr-h-levels"><option value="all">Roof &amp; Floors</option><option value="roof">Roof Only</option><option value="floor">Floors Only</option></select>
+                        </div>
+                        <div class="field"><label title="Applied below ALL floor &amp; roof levels (full or partial bays) — default 250 mm">H-Brace Drop below TOS (mm)</label>
+                            <input type="number" step="25" min="0" id="fr-h-drop" placeholder="250">
+                        </div>
+                        <div class="field"><label>Deck / Grating Plates</label>
+                            <select id="fr-deck-on"><option value="true">Enabled (ZEROCONCRETE)</option><option value="false">Disabled</option></select>
+                        </div>
+                        <div class="field"><label>DFF Limit (Beams)</label><input type="number" id="fr-dff-beam"></div>
+                        <div class="field"><label>CMZ Factor</label><input type="number" step="0.05" id="fr-cmz"></div>
+                        <div class="field"><label>TRACK Level</label><select id="fr-track"><option value="0">0 (Compact)</option><option value="1">1</option><option value="2">2 (Detailed)</option></select></div>
+                    </div>
+                    <div id="fr-sup-custom-wrap" style="display:none;margin-top:10px;padding:8px 10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;font-size:12px;">
+                        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                            <strong style="color:#9a3412;">Released Support DOFs:</strong>
+                            <label><input type="checkbox" class="chk-sup-dof" value="FX"> FX</label>
+                            <label><input type="checkbox" class="chk-sup-dof" value="FY"> FY</label>
+                            <label><input type="checkbox" class="chk-sup-dof" value="FZ"> FZ</label>
+                            <label><input type="checkbox" class="chk-sup-dof" value="MX"> MX</label>
+                            <label><input type="checkbox" class="chk-sup-dof" value="MY"> MY</label>
+                            <label><input type="checkbox" class="chk-sup-dof" value="MZ"> MZ</label>
+                            <span class="tag tag-amber" id="fr-sup-preview"></span>
+                        </div>
+                    </div>
+                    <div id="fr-brace-grid-picker" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;"></div>
+                    <div id="fr-hbrace-grid-picker" style="margin-top:10px;padding:8px 10px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;font-size:11.5px;"></div>
+                    <div id="fr-h-brace-summary" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;color:#334155;"></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header">
+                    <h3>Transverse Industrial Roof Truss (Along Z — Top 5 Industrial Types)</h3>
+                    <span class="tag tag-blue" id="tr-summary-tag">Disabled</span>
+                </div>
+                <div class="card-body">
+                    <div class="grid-4">
+                        <div class="field"><label>Model Roof Truss (Transverse Z)</label>
+                            <select id="tr-enabled"><option value="false">Disabled</option><option value="true">Enabled</option></select>
+                        </div>
+                        <div class="field"><label>Truss Type (Top 5 Industrial)</label>
+                            <select id="tr-type">
+                                <option value="howe">1. Howe Truss (Pitched, Λ diagonals)</option>
+                                <option value="pratt">2. Pratt Truss (Pitched, V diagonals)</option>
+                                <option value="warren">3. Warren Truss (Parallel-Chord Zig-Zag)</option>
+                                <option value="fink">4. Fink / Belgian Truss (W-Pitched)</option>
+                                <option value="subdivided_warren">5. Subdivided Warren (V + Sub-Struts)</option>
+                            </select>
+                        </div>
+                        <div class="field"><label>Target Roof Level</label>
+                            <select id="tr-level"></select>
+                        </div>
+                        <div class="field"><label>Rise / Truss Depth (m)</label>
+                            <input type="number" step="0.25" min="0.5" max="12" id="tr-rise" value="2.5">
+                        </div>
+                        <div class="field"><label>Panels along Z (even, 4–24)</label>
+                            <input type="number" step="2" min="4" max="24" id="tr-panels" value="8">
+                        </div>
+                        <div class="field"><label>Longitudinal Purlins / Ties (X)</label>
+                            <select id="tr-purlins"><option value="true">Enabled</option><option value="false">Disabled</option></select>
+                        </div>
+                        <div class="field"><label title="Spacing of longitudinal purlins measured along the sloped top chord (m)">Purlin Spacing (m, slope)</label>
+                            <input type="number" step="0.1" min="0.4" max="6" id="tr-purlin-spacing" value="1.5">
+                        </div>
+                        <div class="field"><label title="Optional target spacing between truss vertical/web members along Z (auto-sets panels)">Member Spacing (m, auto)</label>
+                            <input type="number" step="0.25" min="0.5" max="10" id="tr-member-spacing" placeholder="Auto from panels">
+                        </div>
+                        <div class="field"><label title="Optional comma-separated exact spacings between truss members along Z (e.g. 2, 2.5, 2.5, 2.5, 2.5, 2)">Custom Panel Spacings (Z, m)</label>
+                            <input type="text" id="tr-custom-spacings" placeholder="e.g. 2, 2.5, 2.5, 2">
+                        </div>
+                        <div class="field"><label>Active Truss Sections</label>
+                            <div style="font-size:11px;color:#475569;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px;">Chords: Sec. Beam · Webs: V-Brace (<code>TRUSS</code>) · Purlins: <b>Roof Purlins</b> row above</div>
+                        </div>
+                    </div>
+                    <div id="tr-xgrid-picker" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;"></div>
+                    <div id="tr-svg-preview" style="margin-top:10px;padding:8px;background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;overflow-x:auto;"></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header">
+                    <h3>Stepped Columns (Reduced Column Depth Above Elevation)</h3>
+                    <span class="tag tag-slate" id="sc-summary-tag">Disabled</span>
+                </div>
+                <div class="card-body">
+                    <div class="grid-4">
+                        <div class="field"><label>Enable Stepped Columns</label>
+                            <select id="sc-enabled"><option value="false">Disabled</option><option value="true">Enabled</option></select>
+                        </div>
+                        <div class="field"><label title="Elevation (m) where column depth steps down to Upper Column section">Step Elevation (m)</label>
+                            <input type="number" step="0.25" id="sc-elev" value="12.0">
+                        </div>
+                        <div class="field"><label title="Inner = outer flange stays flush (standard EOT crane stepped column); Center = concentric">Alignment at Step</label>
+                            <select id="sc-side">
+                                <option value="inner">Flush Outer Flange (Shift Inward)</option>
+                                <option value="center">Concentric (Centerline Aligned)</option>
+                            </select>
+                        </div>
+                        <div class="field"><label>Apply Stepped Section To</label>
+                            <select id="sc-apply">
+                                <option value="outer_z">Outer Z-Rows (e.g. A &amp; C)</option>
+                                <option value="all">All Columns</option>
+                                <option value="custom">Custom Column Keys</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="sc-custom-wrap" style="display:none;margin-top:8px;" class="field">
+                        <label>Custom Column Keys (comma-separated, e.g. <code>1-A, 2-A, 1-C</code>)</label>
+                        <input type="text" id="sc-custom-cols" placeholder="e.g. 1-A, 2-A, 3-A, 1-C, 2-C, 3-C">
+                    </div>
+                    <div style="margin-top:8px;font-size:11.5px;color:#475569;">Assign the reduced upper shaft profile in the <strong>Upper Column (Stepped)</strong> row of <em>Member Section &amp; Yield Grade Assignments</em> above. Beams, deck plates, bracings, and roof trusses above the step automatically adjust to the shifted upper column centerlines.</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 5. LOAD CALCULATIONS -->
+        <section class="tab-panel" id="tab-loads">
+            <div class="subtabs" id="load-subtabs">
+                <button class="subtab-btn active" data-lsub="dl">Dead &amp; Cladding</button>
+                <button class="subtab-btn" data-lsub="ll">Live &amp; Monorail</button>
+                <button class="subtab-btn" data-lsub="crane">EOT Crane</button>
+                <button class="subtab-btn" data-lsub="wind">Wind (IS 875 Pt 3)</button>
+                <button class="subtab-btn" data-lsub="seis">Seismic (IS 1893)</button>
+                <button class="subtab-btn" data-lsub="comb">Load Combinations</button>
+            </div>
+            <div class="subpane active" id="lpane-dl"></div>
+            <div class="subpane" id="lpane-ll"></div>
+            <div class="subpane" id="lpane-crane"></div>
+            <div class="subpane" id="lpane-wind"></div>
+            <div class="subpane" id="lpane-seis"></div>
+            <div class="subpane" id="lpane-comb"></div>
+        </section>
+
+        <!-- 6. 3D STEEL PREVIEW -->
+        <section class="tab-panel" id="tab-preview3d">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
+                <div>
+                    <strong style="font-size:14.5px;color:#0f172a;">Interactive 3D Steel Structural Model Preview</strong>
+                    <span style="font-size:12px;color:#64748b;margin-left:8px;">Rendered directly from exact analytical nodes, members, bracings, deck plates &amp; supports.</span>
+                </div>
+                <div class="btn-group">
+                    <button class="btn btn-sm" id="btn-3d-snapshot" title="Download PNG snapshot of current 3D view">Save PNG</button>
+                    <button class="btn btn-sm btn-primary" id="btn-3d-regenerate">Regenerate &amp; Refresh 3D</button>
+                </div>
+            </div>
+
+            <div class="viewer-layout">
+                <div class="viewer-canvas-card">
+                    <div class="viewer-toolbar">
+                        <div class="btn-group">
+                            <button class="btn" id="cam-iso" data-cam="iso">Isometric</button>
+                            <button class="btn" id="cam-top" data-cam="plan">Top (Plan)</button>
+                            <button class="btn" id="cam-front" data-cam="front">Front (X-Y)</button>
+                            <button class="btn" id="cam-side" data-cam="side">Side (Z-Y)</button>
+                            <button class="btn" id="cam-fit" data-cam="fit">Fit Model</button>
+                        </div>
+                        <div class="btn-group">
+                            <button class="btn active" id="tool-inspect">Inspect</button>
+                            <button class="btn" id="tool-multi" title="Click or drag box (L→R Window, R→L Crossing) to multi-select. Alt+Drag orbits; Right-Drag pans. Also Ctrl+Drag in Inspect mode.">Multi-Select</button>
+                            <button class="btn" id="tool-sel-node" title="Highlight &amp; click any node directly (even inside extruded steel sections)">Select Node</button>
+                            <button class="btn" id="tool-delete" title="Click any column, beam, or bracing to remove it from 3D &amp; STAAD">Remove Member</button>
+                            <button class="btn" id="tool-delete-slab" title="Click any deck plate to remove it from 3D &amp; STAAD">Remove Deck</button>
+                            <button class="btn" id="tool-pick-beam" title="Click 2 nodes — OR click a node first, then click any beam to snap orthogonally and auto-split at a T-junction">Pick 2 Nodes (Beam/Br)</button>
+                            <button class="btn" id="tool-pick-nodes" title="Click 4 nodes in 3D to add a custom deck plate">Pick 4 Nodes (Deck)</button>
+                            <button class="btn" id="tool-measure" title="Click 2 nodes in 3D to measure exact 3D &amp; ΔX/ΔY/ΔZ distance">Measure</button>
+                            <button class="btn" id="btn-sel-duplicates" title="Find and select exact duplicate members or deck plates">Select Duplicates</button>
+                            <button class="btn" id="btn-3d-undo" title="Undo last 3D edit (Ctrl+Z)" disabled>Undo</button>
+                        </div>
+                        <div class="btn-group">
+                            <button class="btn active" id="mode-extruded">Extruded Sections</button>
+                            <button class="btn" id="mode-wireframe">Centerline Wireframe</button>
+                        </div>
+                    </div>
+                    <div class="viewer-stage" id="steel-3d-container">
+                        <div class="viewer-overlay-labels" id="three-labels"></div>
+                        <div class="viewer-axis-gizmo" id="three-axis-gizmo" title="Global STAAD.Pro Axes (X, Y Up, Z)"></div>
+                        <div class="viewer-banner">
+                            <div class="viewer-info-pill" id="viewer-selection-info">
+                                Drag: Rotate | Right-Drag / Shift+Drag: Pan | Scroll: Zoom | Click member/node to inspect
+                            </div>
+                            <div class="viewer-info-pill" id="viewer-counts-pill">0 Nodes · 0 Members · 0 Plates</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="viewer-side-panel">
+                    <div>
+                        <h4>Component Visibility</h4>
+                        <label class="checkbox-row"><input type="checkbox" id="v-col" checked><span class="legend-dot" style="background:#1d4ed8;"></span><span>Columns</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-mb" checked><span class="legend-dot" style="background:#d97706;"></span><span>Main Beams</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-sb" checked><span class="legend-dot" style="background:#059669;"></span><span>Secondary Beams</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-ab" checked><span class="legend-dot" style="background:#a855f7;"></span><span>Additional / Custom Beams</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-br-v" checked><span class="legend-dot" style="background:#dc2626;"></span><span>Vertical Bracing</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-br-mfh" checked><span class="legend-dot" style="background:#0d9488;"></span><span>Main Frame H-Bracing</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-br-h" checked><span class="legend-dot" style="background:#7c3aed;"></span><span>Floor / Roof Plan H-Bracing</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-pl" checked><span class="legend-dot" style="background:#0ea5e9;"></span><span>Deck Plates</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-sup" checked><span class="legend-dot" style="background:#334155;"></span><span>Supports</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-grid" checked><span class="legend-dot" style="background:#94a3b8;"></span><span>Grid Lines</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-levels" checked><span class="legend-dot" style="background:#64748b;"></span><span>Level Planes</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-axes" checked><span class="legend-dot" style="background:#ef4444;"></span><span>Global Axes (X, Y, Z)</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-wind"><span class="legend-dot" style="background:#0284c7;"></span><span>Wind Load Overlay</span></label>
+                        <div id="wind-3d-dir-bar" style="display:flex;gap:3px;flex-wrap:wrap;margin:3px 0 4px 20px;">
+                            <button class="btn btn-sm wind-dir-btn active" data-wdir="off" style="padding:2px 6px;font-size:10.5px;">Off</button>
+                            <button class="btn btn-sm wind-dir-btn" data-wdir="+X" style="padding:2px 6px;font-size:10.5px;">+X</button>
+                            <button class="btn btn-sm wind-dir-btn" data-wdir="-X" style="padding:2px 6px;font-size:10.5px;">−X</button>
+                            <button class="btn btn-sm wind-dir-btn" data-wdir="+Z" style="padding:2px 6px;font-size:10.5px;">+Z</button>
+                            <button class="btn btn-sm wind-dir-btn" data-wdir="-Z" style="padding:2px 6px;font-size:10.5px;">−Z</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <h4>Annotations</h4>
+                        <label class="checkbox-row"><input type="checkbox" id="v-lbl-nodes"><span>Show Node Numbers</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-lbl-cols"><span>Show Column Numbers</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-lbl-beams"><span>Show Beam Numbers</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-lbl-braces"><span>Show Bracing Numbers</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-lbl-plates"><span>Show Plate Numbers</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-lbl-members"><span>Show All Member Numbers</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-lbl-grids" checked><span>Show Grid Labels</span></label>
+                    </div>
+
+                    <div id="clip-view-panel" style="border-top:1px solid var(--border-light);padding-top:8px;">
+                        <h4>Clip View (Plan / Elev / Section)</h4>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
+                            <label class="checkbox-row" style="margin:0;"><input type="checkbox" id="v-clip-en"><span>Enable Clip</span></label>
+                            <label class="checkbox-row" style="margin:0;"><input type="checkbox" id="clip-show-box" checked><span>Show Box</span></label>
+                        </div>
+                        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-bottom:6px;">
+                            <button type="button" class="btn btn-sm active" id="clip-btn-full" style="padding:2px 4px;font-size:10.5px;">Full</button>
+                            <button type="button" class="btn btn-sm" id="clip-btn-plan" style="padding:2px 4px;font-size:10.5px;">Plan</button>
+                            <button type="button" class="btn btn-sm" id="clip-btn-elev" style="padding:2px 4px;font-size:10.5px;">Elev</button>
+                            <button type="button" class="btn btn-sm" id="clip-btn-sec" style="padding:2px 4px;font-size:10.5px;">Sect.</button>
+                        </div>
+                        <div style="display:flex;flex-direction:column;gap:5px;font-size:11px;">
+                            <select id="clip-level-preset" style="width:100%;font-size:11px;padding:3px 5px;" title="Quick-isolate any structural level (incl. dropped floor H-bracing)">
+                                <option value="">Quick Level Plan Slice...</option>
+                            </select>
+                            <div style="display:grid;grid-template-columns:auto 1fr 1fr;gap:3px;align-items:center;">
+                                <span style="font-weight:700;color:#b91c1c;width:14px;">X</span>
+                                <input type="number" step="0.1" id="clip-x-min" style="width:100%;padding:2px 4px;font-size:11px;">
+                                <input type="number" step="0.1" id="clip-x-max" style="width:100%;padding:2px 4px;font-size:11px;">
+                            </div>
+                            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+                                <input type="range" id="clip-x-min-r" step="0.05" style="width:100%;margin:0;">
+                                <input type="range" id="clip-x-max-r" step="0.05" style="width:100%;margin:0;">
+                            </div>
+                            <div style="display:grid;grid-template-columns:auto 1fr 1fr;gap:3px;align-items:center;">
+                                <span style="font-weight:700;color:#15803d;width:14px;">Y</span>
+                                <input type="number" step="0.1" id="clip-y-min" style="width:100%;padding:2px 4px;font-size:11px;">
+                                <input type="number" step="0.1" id="clip-y-max" style="width:100%;padding:2px 4px;font-size:11px;">
+                            </div>
+                            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+                                <input type="range" id="clip-y-min-r" step="0.05" style="width:100%;margin:0;">
+                                <input type="range" id="clip-y-max-r" step="0.05" style="width:100%;margin:0;">
+                            </div>
+                            <div style="display:grid;grid-template-columns:auto 1fr 1fr;gap:3px;align-items:center;">
+                                <span style="font-weight:700;color:#1d4ed8;width:14px;">Z</span>
+                                <input type="number" step="0.1" id="clip-z-min" style="width:100%;padding:2px 4px;font-size:11px;">
+                                <input type="number" step="0.1" id="clip-z-max" style="width:100%;padding:2px 4px;font-size:11px;">
+                            </div>
+                            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+                                <input type="range" id="clip-z-min-r" step="0.05" style="width:100%;margin:0;">
+                                <input type="range" id="clip-z-max-r" step="0.05" style="width:100%;margin:0;">
+                            </div>
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px;">
+                                <span style="font-size:10.5px;color:#64748b;">Units: <strong>m</strong></span>
+                                <button type="button" class="btn btn-sm" id="clip-btn-reset" style="padding:2px 8px;font-size:10.5px;">Reset Box</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="selection-panel" style="display:none;border-top:1px solid var(--border-light);padding-top:8px;">
+                        <h4>Selection &amp; Orientation (<span id="selected-members-count">0</span>)</h4>
+                        <div id="multi-select-summary" style="font-size:11px;color:#475569;margin-bottom:6px;">No items selected.</div>
+                        <div class="btn-group" style="margin-bottom:6px;gap:4px;">
+                            <button class="btn btn-sm" id="btn-sel-all-cols" style="padding:2px 6px;font-size:10.5px;">All Cols</button>
+                            <button class="btn btn-sm" id="btn-sel-all-beams" style="padding:2px 6px;font-size:10.5px;">All Beams</button>
+                            <button class="btn btn-sm" id="btn-sel-all-braces" style="padding:2px 6px;font-size:10.5px;">All Bracing</button>
+                            <button class="btn btn-sm" id="btn-sel-all-slabs" style="padding:2px 6px;font-size:10.5px;">All Deck</button>
+                            <button class="btn btn-sm" id="btn-sel-clear" style="padding:2px 6px;font-size:10.5px;" disabled>Clear</button>
+                        </div>
+                        <div style="font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Change Orientation (STAAD BETA Angle)</div>
+                        <div class="btn-group" style="margin-bottom:5px;gap:4px;">
+                            <button class="btn btn-sm beta-quick" data-beta="0" disabled style="padding:2px 7px;font-size:10.5px;">0°</button>
+                            <button class="btn btn-sm beta-quick" data-beta="90" disabled style="padding:2px 7px;font-size:10.5px;">90°</button>
+                            <button class="btn btn-sm beta-quick" data-beta="180" disabled style="padding:2px 7px;font-size:10.5px;">180°</button>
+                            <button class="btn btn-sm beta-quick" data-beta="270" disabled style="padding:2px 7px;font-size:10.5px;">270°</button>
+                        </div>
+                        <div style="display:flex;gap:5px;margin-bottom:6px;">
+                            <input type="number" id="input-custom-beta" step="1" placeholder="Angle °" style="width:76px;padding:3px 6px;font-size:11.5px;" disabled>
+                            <button class="btn btn-sm btn-primary" id="btn-apply-custom-beta" disabled style="flex:1;">Apply BETA</button>
+                        </div>
+                        <label class="checkbox-row" style="font-size:11px;margin-bottom:5px;">
+                            <input type="checkbox" id="opt-delete-col-stack">
+                            <span>Remove full column stack (all stories)</span>
+                        </label>
+                        <div class="btn-group" style="width:100%;">
+                            <button class="btn btn-sm" id="btn-reset-sel-beta" disabled style="flex:1;">Reset Angle</button>
+                            <button class="btn btn-sm btn-danger" id="btn-remove-selected" disabled style="flex:1;">Remove (<span id="btn-remove-sel-cnt">0</span>)</button>
+                        </div>
+                    </div>
+
+                    <div id="inspector-panel" style="border-top:1px solid var(--border-light);padding-top:8px;">
+                        <h4>Selected Entity Inspector</h4>
+                        <div id="steel-inspector" style="font-size:11.5px;color:#475569;line-height:1.5;">Click any column, beam, bracing, plate, or node in 3D to inspect.</div>
+                    </div>
+
+                    <div id="measure-panel" style="display:none;border-top:1px solid var(--border-light);padding-top:8px;">
+                        <h4>Distance Measurement</h4>
+                        <div id="measure-readout" style="font-size:11.5px;color:#475569;margin-bottom:5px;">Click <strong>Measure</strong>, then click 2 nodes in 3D.</div>
+                        <button class="btn btn-sm" id="btn-clear-measure" style="width:100%;" disabled>Clear Measurement</button>
+                    </div>
+
+                    <div style="border-top:1px solid var(--border-light);padding-top:8px;">
+                        <h4>Beam / Bracing Tools (2 Nodes)</h4>
+                        <div id="picked-beam-nodes-summary" style="font-size:11px;color:#475569;margin-bottom:5px;">Use <strong>Pick 2 Nodes</strong> or enter Node IDs manually.</div>
+                        <div class="btn-group" style="width:100%;margin-bottom:5px;">
+                            <button class="btn btn-sm btn-primary" id="btn-add-beam-2nodes" style="flex:1;">+ Add Member (2 Nodes)</button>
+                            <button class="btn btn-sm" id="btn-clear-beam-nodes" disabled>Clear</button>
+                        </div>
+                        <div style="font-size:11px;font-weight:600;color:#475569;margin-bottom:3px;">Custom Members (<span id="custom-beams-count">0</span>)</div>
+                        <div id="custom-beams-list" style="max-height:90px;overflow-y:auto;font-size:11px;color:#64748b;">None added.</div>
+                        <button class="btn btn-sm" id="btn-3d-clear-custom-beams" style="width:100%;margin-top:4px;" disabled>Remove All Custom Members</button>
+                    </div>
+
+                    <div style="border-top:1px solid var(--border-light);padding-top:8px;">
+                        <h4>Deck Plate Tools (4 Nodes)</h4>
+                        <div id="picked-nodes-summary" style="font-size:11px;color:#475569;margin-bottom:5px;">Use <strong>Pick 4 Nodes</strong> or enter Node IDs manually.</div>
+                        <div class="btn-group" style="width:100%;margin-bottom:5px;">
+                            <button class="btn btn-sm btn-primary" id="btn-add-slab-4nodes" style="flex:1;">+ Add Deck (4 Nodes)</button>
+                            <button class="btn btn-sm" id="btn-clear-picked-nodes" disabled>Clear</button>
+                        </div>
+                        <div style="font-size:11px;font-weight:600;color:#475569;margin-bottom:3px;">Custom Deck Plates (<span id="custom-plates-count">0</span>)</div>
+                        <div id="custom-plates-list" style="max-height:90px;overflow-y:auto;font-size:11px;color:#64748b;">None added.</div>
+                        <button class="btn btn-sm" id="btn-3d-clear-custom-plates" style="width:100%;margin-top:4px;" disabled>Remove All Custom Plates</button>
+                    </div>
+
+                    <div id="removed-overrides-panel" style="display:none;border-top:1px solid var(--border-light);padding-top:8px;">
+                        <h4>Model Overrides</h4>
+                        <div id="removed-overrides-summary" style="font-size:11px;color:#475569;margin-bottom:5px;"></div>
+                        <button class="btn btn-sm btn-danger" id="btn-restore-all-removed" style="width:100%;">Restore Removed Items</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 7. STAAD EXPORT -->
+        <section class="tab-panel" id="tab-export">
+            <div class="card">
+                <div class="card-header">
+                    <h3>Export STAAD.Pro Input File (.STD) &amp; User Table Files (.TXT)</h3>
+                    <div class="btn-group">
+                        <button class="btn btn-sm" id="btn-exp-copy">Copy .STD</button>
+                        <button class="btn btn-sm btn-primary" id="btn-exp-dl-upt">⬇ Download All UPT (.TXT)</button>
+                        <button class="btn btn-sm btn-success" id="btn-exp-dl-std">⬇ Download .STD File</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div id="export-upt-list" style="margin-bottom:10px;font-size:12px;"></div>
+                    <div class="std-preview" id="std-preview-box"></div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div class="modal-backdrop" id="app-modal">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3 id="modal-title">Add Item</h3>
+                <button class="btn btn-sm" id="modal-close-x">✕</button>
+            </div>
+            <div class="modal-body" id="modal-body"></div>
+            <div class="modal-footer" id="modal-footer"></div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script src="libraries/three.min.js"></script>
+    <script src="js/steel_sections.js"></script>
+    <script src="js/steel_load_generator.js"></script>
+    <script src="js/steel_model_generator.js"></script>
+    <script src="js/steel_3d_preview.js"></script>
+    <script src="js/steel_app.js"></script>
+</body>
+</html>
