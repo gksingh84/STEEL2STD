@@ -1493,9 +1493,9 @@
             var a = model.nodeById[m.n1], b = model.nodeById[m.n2];
             if (!a || !b) return;
             var p1 = new THREE.Vector3(a.x, a.y, a.z), p2 = new THREE.Vector3(b.x, b.y, b.z);
-            if (m.isDoubleFlange && m.offsetZ) {
-                p1.z += Number(m.offsetZ) || 0;
-                p2.z += Number(m.offsetZ) || 0;
+            if (m.isDoubleFlange && (m.offsetZ || m.offsetZStart !== undefined || m.offsetZEnd !== undefined)) {
+                p1.z += Number(m.offsetZStart !== undefined ? m.offsetZStart : m.offsetZ) || 0;
+                p2.z += Number(m.offsetZEnd !== undefined ? m.offsetZEnd : m.offsetZ) || 0;
             }
             var len = p1.distanceTo(p2);
             if (len < 0.01) return;

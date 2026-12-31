@@ -20,7 +20,7 @@
             <button class="btn btn-sm" id="btn-top-save">Save JSON</button>
             <button class="btn btn-sm" id="btn-top-load">Load JSON</button>
             <button class="btn btn-sm btn-success" id="btn-top-dl-std">⬇ Download .STD</button>
-            <input type="file" id="json-file-input" accept=".json" style="display:none;">
+            <input type="file" id="json-file-input" accept=".json,application/json" style="display:none;">
         </div>
     </header>
 
@@ -42,7 +42,9 @@
                 <div class="card-header">
                     <h3>Project Information &amp; Units</h3>
                     <div class="btn-group">
-                        <button class="btn btn-sm btn-primary" id="btn-setup-sample">Load Gypsum Dewatering Sample</button>
+                        <button class="btn btn-sm btn-success" id="btn-setup-save-json" title="Download the current project as a .json file to reload later">⬇ Save Project JSON</button>
+                        <button class="btn btn-sm btn-primary" id="btn-setup-load-json" title="Load a previously saved .json project file">⬆ Load Project JSON</button>
+                        <button class="btn btn-sm" id="btn-setup-sample">Load Gypsum Dewatering Sample</button>
                         <button class="btn btn-sm" id="btn-setup-blank">Start Blank Project</button>
                     </div>
                 </div>
@@ -281,6 +283,9 @@
                                 <option value="custom">Custom Column Keys</option>
                             </select>
                         </div>
+                        <div class="field"><label title="Drop distance below Step Elevation for the 3-strut horizontal bracing when lower column depth &gt; 700 mm (default 300 mm)">H-Brace Drop below Step (mm)</label>
+                            <input type="number" step="any" min="0" id="sc-hbrace-drop" value="300" placeholder="300">
+                        </div>
                     </div>
                     <div id="sc-grid-picker" style="display:none;margin-top:8px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;"></div>
                     <div id="sc-custom-wrap" style="display:none;margin-top:8px;" class="field">
@@ -344,6 +349,7 @@
                     </div>
                     <div id="fr-brace-grid-picker" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;"></div>
                     <div id="fr-hbrace-grid-picker" style="margin-top:8px;padding:6px 10px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;font-size:11.5px;"></div>
+                    <div id="fr-planbrace-grid-picker" style="margin-top:8px;padding:6px 10px;background:#f5f3ff;border:1px solid #c4b5fd;border-radius:6px;font-size:11.5px;"></div>
                     <div id="fr-h-brace-summary" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;color:#334155;"></div>
                     <div style="margin-top:10px;padding:8px 10px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;">
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
@@ -438,6 +444,12 @@
                         <div class="field"><label>Target Roof Level</label>
                             <select id="tr-level"></select>
                         </div>
+                        <div class="field"><label title="Starting transverse Z-grid line for the roof truss (blank = level start)">From Z-Grid (Transverse)</label>
+                            <select id="tr-z-from"></select>
+                        </div>
+                        <div class="field"><label title="Ending transverse Z-grid line for the roof truss (blank = level end)">To Z-Grid (Transverse)</label>
+                            <select id="tr-z-to"></select>
+                        </div>
                         <div class="field"><label>Rise / Truss Depth (m)</label>
                             <input type="number" step="0.25" min="0.5" max="12" id="tr-rise" value="2.5">
                         </div>
@@ -468,9 +480,9 @@
                         <div class="field"><label title="Horizontal longitudinal ties along full building length at bottom-chord interior main points">Ties — Bottom Chord (All Bays)</label>
                             <select id="tr-tie-bot"><option value="false">Disabled</option><option value="true">Enabled</option></select>
                         </div>
-                        <div class="field"><label title="Cross (X) bracing goes in Braced X-Bays only by default; horizontal longitudinal ties always span all trusses along building length">Cross Bracing Bays</label>
+                        <div class="field"><label title="Cross (X) bracing follows Floor / Roof Plan Bracing Bays by default (a subset of V-braced bays); horizontal longitudinal ties always span all trusses along building length">Cross Bracing Bays</label>
                             <select id="tr-plan-brace-bays">
-                                <option value="braced">Braced X-Bays Only (Ties All Bays)</option>
+                                <option value="braced">Plan Bracing Bays Only (Ties All Bays)</option>
                                 <option value="all">All Truss-to-Truss Bays</option>
                             </select>
                         </div>

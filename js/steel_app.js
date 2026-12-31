@@ -361,6 +361,54 @@
             state.project.framing.hBraceZRows = 'NONE';
             rebuild(true);
         };
+
+        // Floor / Roof Plan H-Bracing X-Bay Picker (choose subset of V-braced bays for floor/roof plan diagonals)
+        var pBox = $('fr-planbrace-grid-picker');
+        if (!pBox) return;
+        var vBraceBaySetUI = Object.create(null);
+        (m.braceBays || []).forEach(function (bi0) { vBraceBaySetUI[bi0] = true; });
+        var rawPBStr = String(fr.planBraceBayIndices || '').trim();
+        var pBaysNone = (rawPBStr.toUpperCase() === 'NONE');
+        var rawPB = (!rawPBStr || pBaysNone) ? [] : rawPBStr.split(/[\s,;]+/).map(function (s) { return parseInt(s, 10); }).filter(function (v) { return isFinite(v); });
+        var allPBSelected = !rawPBStr;
+        var pxHtml = [];
+        for (var pbi = 0; pbi < m.xCoords.length - 1; pbi++) {
+            var pBayNum = pbi + 1;
+            var hasVB = Boolean(vBraceBaySetUI[pbi]);
+            var pChecked = hasVB && !pBaysNone && (allPBSelected || rawPB.indexOf(pBayNum) !== -1);
+            pxHtml.push('<label class="tag ' + (pChecked ? 'tag-blue' : 'tag-slate') + '" style="display:inline-flex;align-items:center;gap:4px;cursor:' + (hasVB ? 'pointer' : 'not-allowed') + ';opacity:' + (hasVB ? '1' : '0.5') + ';" title="' + (hasVB ? 'Toggle Floor / Roof Plan H-Bracing in Bay ' + pBayNum + ' (' + esc(m.xLabels[pbi]) + '–' + esc(m.xLabels[pbi + 1]) + ')' : 'No Vertical Bracing in Bay ' + pBayNum) + '">' +
+                '<input type="checkbox" class="chk-pbr-xbay" value="' + pBayNum + '"' + (pChecked ? ' checked' : '') + (hasVB ? '' : ' disabled') + ' style="width:12px;height:12px;margin:0;cursor:' + (hasVB ? 'pointer' : 'not-allowed') + ';">' +
+                '<span>' + esc(m.xLabels[pbi]) + '–' + esc(m.xLabels[pbi + 1]) + (hasVB ? '' : ' (no V)') + '</span></label>');
+        }
+        pBox.innerHTML =
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+                '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                    '<strong style="color:#5b21b6;">Floor / Roof Plan Bracing Bays:</strong>' + pxHtml.join('') +
+                '</div>' +
+                '<span style="display:flex;gap:4px;">' +
+                    '<button type="button" class="btn btn-sm" id="btn-pbr-all" style="padding:1px 7px;font-size:11px;">All V-Braced</button>' +
+                    '<button type="button" class="btn btn-sm" id="btn-pbr-clear" style="padding:1px 7px;font-size:11px;">Clear</button>' +
+                '</span>' +
+            '</div>';
+        pBox.querySelectorAll('.chk-pbr-xbay').forEach(function (chk) {
+            chk.onchange = function () {
+                var enabledV = pBox.querySelectorAll('.chk-pbr-xbay:not(:disabled)');
+                var picked = [];
+                pBox.querySelectorAll('.chk-pbr-xbay:checked:not(:disabled)').forEach(function (c) { picked.push(c.value); });
+                if (picked.length === 0) state.project.framing.planBraceBayIndices = 'NONE';
+                else if (picked.length === enabledV.length) state.project.framing.planBraceBayIndices = '';
+                else state.project.framing.planBraceBayIndices = picked.join(', ');
+                rebuild(true);
+            };
+        });
+        if ($('btn-pbr-all')) $('btn-pbr-all').onclick = function () {
+            state.project.framing.planBraceBayIndices = '';
+            rebuild(true);
+        };
+        if ($('btn-pbr-clear')) $('btn-pbr-clear').onclick = function () {
+            state.project.framing.planBraceBayIndices = 'NONE';
+            rebuild(true);
+        };
     }
 
     function ensureAddGrids() {
@@ -1303,6 +1351,7 @@
         var scCfg = p.steppedColumn || {};
         if ($('sc-enabled')) $('sc-enabled').value = String(Boolean(scCfg.enabled));
         if ($('sc-elev')) $('sc-elev').value = scCfg.stepElevM !== undefined ? scCfg.stepElevM : 12.0;
+        if ($('sc-hbrace-drop')) $('sc-hbrace-drop').value = scCfg.hBraceDropMm !== undefined ? scCfg.hBraceDropMm : 300;
         if ($('sc-side')) $('sc-side').value = scCfg.stepSide || 'outer';
         if ($('sc-apply')) $('sc-apply').value = scCfg.applyGrids || 'outer_z';
         if ($('sc-custom-cols')) $('sc-custom-cols').value = scCfg.customCols || '';
@@ -1778,10 +1827,21 @@
             lvSel.innerHTML = '<option value="">Highest Roof (Auto)</option>' +
                 opts.map(function (l) { return '<option value="' + esc(l.id) + '"' + (curVal === l.id ? ' selected' : '') + '>' + esc(l.name) + ' (' + esc(l.category) + ')</option>'; }).join('');
         }
+        var sumTag = $('tr-summary-tag');
         if (sumTag && m && m.trussSummary) {
             var ts = m.trussSummary;
             if (!ts.enabled) { sumTag.textContent = 'Disabled'; sumTag.className = 'tag tag-slate'; }
-            else { sumTag.textContent = ts.count + ' trusses · ' + ts.members + ' mems (' + ts.purlins + ' purlins @ ' + ts.purlinSpacingM + 'm' + (ts.planXBraces ? ', ' + ts.planXBraces + ' X-braces' : '') + (ts.planTies ? ', ' + ts.planTies + ' ties' : '') + ')' + (ts.isMainRoof ? ' · Main Roof beams/slab omitted' : ''); sumTag.className = 'tag tag-green'; }
+            else { sumTag.textContent = ts.count + ' trusses' + (ts.zRangeLabel ? ' (Z: ' + ts.zRangeLabel + ', ' + ts.spanM + 'm)' : '') + ' · ' + ts.members + ' mems (' + ts.purlins + ' purlins @ ' + ts.purlinSpacingM + 'm' + (ts.planXBraces ? ', ' + ts.planXBraces + ' X-braces' : '') + (ts.planTies ? ', ' + ts.planTies + ' ties' : '') + ')' + (ts.isMainRoof ? ' · Main Roof beams/slab omitted' : ''); sumTag.className = 'tag tag-green'; }
+        }
+        var zFromSel = $('tr-z-from'), zToSel = $('tr-z-to');
+        if (zFromSel && zToSel && m && Array.isArray(m.zLabels)) {
+            var zOpts = m.zLabels.map(function (lbl) {
+                return '<option value="' + esc(lbl) + '">Grid ' + esc(lbl) + '</option>';
+            }).join('');
+            zFromSel.innerHTML = '<option value="">Auto (Level Start)</option>' + zOpts;
+            zToSel.innerHTML = '<option value="">Auto (Level End)</option>' + zOpts;
+            zFromSel.value = (tr.zFrom && m.zLabels.indexOf(tr.zFrom) !== -1) ? tr.zFrom : '';
+            zToSel.value = (tr.zTo && m.zLabels.indexOf(tr.zTo) !== -1) ? tr.zTo : '';
         }
         var xBox = $('tr-xgrid-picker');
         if (xBox && m) {
@@ -3369,10 +3429,12 @@
         $('fr-track').onchange = function (e) { state.project.framing.track = parseInt(e.target.value, 10) || 0; rebuild(false); };
 
         // Transverse Roof Truss bindings
-        function ensureTruss() { if (!state.project.truss) state.project.truss = { enabled: false, type: 'howe', targetLevelId: '', riseM: 2.5, panels: 8, xGrids: '', includePurlins: true, purlinSpacingM: 1.5, xBraceTop: true, xBraceBot: false, tieTop: true, tieBot: false, planBracingBays: 'braced' }; return state.project.truss; }
+        function ensureTruss() { if (!state.project.truss) state.project.truss = { enabled: false, type: 'howe', targetLevelId: '', riseM: 2.5, panels: 8, xGrids: '', zFrom: '', zTo: '', includePurlins: true, purlinSpacingM: 1.5, xBraceTop: true, xBraceBot: false, tieTop: true, tieBot: false, planBracingBays: 'braced' }; return state.project.truss; }
         if ($('tr-enabled')) $('tr-enabled').onchange = function (e) { ensureTruss().enabled = (e.target.value === 'true'); rebuild(true); };
         if ($('tr-type')) $('tr-type').onchange = function (e) { ensureTruss().type = e.target.value; rebuild(true); };
         if ($('tr-level')) $('tr-level').onchange = function (e) { ensureTruss().targetLevelId = e.target.value; rebuild(true); };
+        if ($('tr-z-from')) $('tr-z-from').onchange = function (e) { ensureTruss().zFrom = e.target.value; rebuild(true); };
+        if ($('tr-z-to')) $('tr-z-to').onchange = function (e) { ensureTruss().zTo = e.target.value; rebuild(true); };
         if ($('tr-rise')) $('tr-rise').oninput = function (e) { ensureTruss().riseM = Math.max(0.5, Number(e.target.value) || 2.5); rebuild(true); };
         if ($('tr-panels')) $('tr-panels').oninput = function (e) { ensureTruss().panels = Math.max(4, parseInt(e.target.value, 10) || 8); rebuild(true); };
         if ($('tr-purlins')) $('tr-purlins').onchange = function (e) { ensureTruss().includePurlins = (e.target.value === 'true'); rebuild(true); };
@@ -3389,6 +3451,19 @@
         function ensureStepped() { if (!state.project.steppedColumn) state.project.steppedColumn = { enabled: false, stepElevM: 12.0, stepSide: 'outer', applyGrids: 'outer_z', xGrids: '', zRows: '', customCols: '' }; return state.project.steppedColumn; }
         if ($('sc-enabled')) $('sc-enabled').onchange = function (e) { ensureStepped().enabled = (e.target.value === 'true'); rebuild(true); };
         if ($('sc-elev')) $('sc-elev').oninput = function (e) { ensureStepped().stepElevM = Number(e.target.value) || 12.0; rebuild(true); };
+        if ($('sc-hbrace-drop')) {
+            $('sc-hbrace-drop').oninput = function (e) {
+                var raw = String(e.target.value).trim();
+                if (raw === '' || raw === '.' || raw === '-') return;
+                var num = Number(raw);
+                if (isFinite(num) && num >= 0) { ensureStepped().hBraceDropMm = num; rebuild(true); }
+            };
+            $('sc-hbrace-drop').onchange = function (e) {
+                var num = Number(e.target.value);
+                ensureStepped().hBraceDropMm = (isFinite(num) && num >= 0) ? num : 300;
+                rebuild(true);
+            };
+        }
         if ($('sc-side')) $('sc-side').onchange = function (e) { ensureStepped().stepSide = e.target.value; rebuild(true); };
         if ($('sc-apply')) $('sc-apply').onchange = function (e) { ensureStepped().applyGrids = e.target.value; rebuild(true); };
         if ($('sc-custom-cols')) $('sc-custom-cols').oninput = function (e) { ensureStepped().customCols = e.target.value; rebuild(true); };
@@ -3604,20 +3679,60 @@
             navigator.clipboard.writeText(state.model.stdText).then(function () { toast('Copied STAAD .STD to clipboard!'); });
         };
 
-        $('btn-top-save').onclick = function () {
-            downloadText((state.project.projectName || 'steel_project').replace(/[^a-zA-Z0-9_-]+/g, '_') + '.json', JSON.stringify(state.project, null, 2), 'application/json');
-            toast('Saved project JSON.');
-        };
-        $('btn-top-load').onclick = function () { $('json-file-input').click(); };
+        function saveProjectJson() {
+            var baseName = (state.project.projectName || 'steel_project').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'steel_project';
+            var payload = JSON.stringify(state.project, null, 2);
+            downloadText(baseName + '.json', payload, 'application/json;charset=utf-8');
+            persist();
+            toast('Saved ' + baseName + '.json');
+        }
+        function triggerLoadProjectJson() {
+            if ($('json-file-input')) $('json-file-input').click();
+        }
+        function mergeLoadedProject(rawObj) {
+            var incoming = (rawObj && rawObj.project && typeof rawObj.project === 'object' && !Array.isArray(rawObj.project))
+                ? rawObj.project
+                : rawObj;
+            if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+                throw new Error('JSON does not contain a valid project object.');
+            }
+            var base = SteelModelGen.createSampleProject();
+            var merged = Object.assign({}, base, incoming);
+            ['geometry', 'framing', 'truss', 'steppedColumn', 'materials', 'loads', 'sections'].forEach(function (k) {
+                if (base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) {
+                    merged[k] = Object.assign({}, base[k], (incoming[k] && typeof incoming[k] === 'object' && !Array.isArray(incoming[k])) ? incoming[k] : {});
+                }
+            });
+            // Preserve exact saved arrays/maps without merging sample items back in
+            if (Array.isArray(incoming.levels)) merged.levels = incoming.levels;
+            if (Array.isArray(incoming.openings)) merged.openings = incoming.openings;
+            if (Array.isArray(incoming.additionalColumns)) merged.additionalColumns = incoming.additionalColumns;
+            if (incoming.geometry && Array.isArray(incoming.geometry.addXGrids)) merged.geometry.addXGrids = incoming.geometry.addXGrids;
+            if (incoming.geometry && Array.isArray(incoming.geometry.addZGrids)) merged.geometry.addZGrids = incoming.geometry.addZGrids;
+            if (incoming.columnOverrides && typeof incoming.columnOverrides === 'object') merged.columnOverrides = incoming.columnOverrides;
+            if (incoming.framing && incoming.framing.bracingCellMap && typeof incoming.framing.bracingCellMap === 'object') merged.framing.bracingCellMap = incoming.framing.bracingCellMap;
+            if (incoming.framing && incoming.framing.disabledHBraceKeys && typeof incoming.framing.disabledHBraceKeys === 'object') merged.framing.disabledHBraceKeys = incoming.framing.disabledHBraceKeys;
+            return merged;
+        }
+
+        $('btn-top-save').onclick = saveProjectJson;
+        $('btn-top-load').onclick = triggerLoadProjectJson;
+        if ($('btn-setup-save-json')) $('btn-setup-save-json').onclick = saveProjectJson;
+        if ($('btn-setup-load-json')) $('btn-setup-load-json').onclick = triggerLoadProjectJson;
         $('json-file-input').onchange = function (e) {
-            var f = e.target.files[0]; if (!f) return;
+            var f = e.target.files && e.target.files[0];
+            e.target.value = '';
+            if (!f) return;
             var r = new FileReader();
             r.onload = function (ev) {
                 try {
-                    state.project = JSON.parse(ev.target.result);
-                    populateForm(); rebuild();
+                    var parsed = JSON.parse(ev.target.result);
+                    state.project = mergeLoadedProject(parsed);
+                    persist();
+                    populateForm();
+                    rebuild(false);
                     toast('Loaded ' + f.name);
-                } catch (err) { toast('Invalid JSON file.'); }
+                } catch (err) { toast('Invalid JSON file: ' + (err && err.message ? err.message : 'parse error')); }
             };
             r.readAsText(f);
         };
