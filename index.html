@@ -27,10 +27,10 @@
     <nav class="tabs" id="main-tabs">
         <button class="tab-btn active" data-tab="setup">1. Project Setup</button>
         <button class="tab-btn" data-tab="geometry">2. Grids &amp; Levels</button>
-        <button class="tab-btn" data-tab="sections">3. Steel Sections &amp; UPT</button>
-        <button class="tab-btn" data-tab="framing">4. Framing &amp; Bracing</button>
-        <button class="tab-btn" data-tab="loads">5. Load Calculations</button>
-        <button class="tab-btn" data-tab="preview3d">6. 3D Steel Preview</button>
+        <button class="tab-btn" data-tab="framing">3. Framing &amp; Bracing</button>
+        <button class="tab-btn" data-tab="preview3d">4. 3D Steel Preview</button>
+        <button class="tab-btn" data-tab="sections">5. Steel Sections &amp; UPT</button>
+        <button class="tab-btn" data-tab="loads">6. Load Calculations</button>
         <button class="tab-btn" data-tab="export">7. STAAD File (.STD) &amp; UPT</button>
     </nav>
 
@@ -84,6 +84,52 @@
                         <div class="field"><label>X-Grid Labels (comma-separated)</label><input type="text" id="g-x-lbl"></div>
                         <div class="field"><label>Z-Direction Bay Spacings (m, comma-separated)</label><input type="text" id="g-z-sp"></div>
                         <div class="field"><label>Z-Grid Labels (comma-separated)</label><input type="text" id="g-z-lbl"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header">
+                    <h3>Additional Grids (X &amp; Z) for Additional Columns</h3>
+                    <span class="tag tag-slate" id="add-grid-badge">0 X · 0 Z · 0 Cols</span>
+                </div>
+                <div class="card-body">
+                    <div class="grid-2" style="gap:14px;">
+                        <div>
+                            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                                <strong style="font-size:12px;color:#0f766e;">Additional X-Grids (m from Grid 1)</strong>
+                                <button type="button" class="btn btn-sm btn-primary" id="btn-add-xgrid">+ Add X Grid</button>
+                            </div>
+                            <table class="data-table" id="add-xgrids-table" style="font-size:12px;">
+                                <thead><tr><th style="width:42px;">Use</th><th>Label</th><th style="width:110px;">X Coord (m)</th><th style="width:48px;">Del</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
+                            <div id="add-xgrids-empty" style="font-size:11.5px;color:#64748b;padding:6px 2px;">None added.</div>
+                        </div>
+                        <div>
+                            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                                <strong style="font-size:12px;color:#0f766e;">Additional Z-Grids (m from Row A)</strong>
+                                <button type="button" class="btn btn-sm btn-primary" id="btn-add-zgrid">+ Add Z Grid</button>
+                            </div>
+                            <table class="data-table" id="add-zgrids-table" style="font-size:12px;">
+                                <thead><tr><th style="width:42px;">Use</th><th>Label</th><th style="width:110px;">Z Coord (m)</th><th style="width:48px;">Del</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
+                            <div id="add-zgrids-empty" style="font-size:11.5px;color:#64748b;padding:6px 2px;">None added.</div>
+                        </div>
+                    </div>
+                    <div style="margin-top:12px;padding-top:10px;border-top:1px solid #e2e8f0;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+                            <div>
+                                <strong style="font-size:12px;color:#0f172a;">Additional Columns</strong>
+                                <span style="font-size:11.5px;color:#64748b;margin-left:6px;">Placed strictly at chosen intersections without modifying main framing grids. Click any hollow teal dot on the Plan Grid Schematic below to toggle.</span>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-primary" id="btn-add-col">+ Add Column</button>
+                        </div>
+                        <table class="data-table" id="add-cols-table" style="font-size:12px;">
+                            <thead><tr><th style="width:42px;">Use</th><th>X Grid</th><th>Z Grid</th><th style="width:90px;">Base (m)</th><th style="width:90px;">Top (m)</th><th style="width:85px;">Tie Beams?</th><th style="width:48px;">Del</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                        <div id="add-cols-empty" style="font-size:11.5px;color:#64748b;padding:6px 2px;">No additional columns placed yet. Add an X or Z Additional Grid above, then click intersections on the Plan Grid Schematic or press <strong>+ Add Column</strong>.</div>
                     </div>
                 </div>
             </div>
@@ -148,6 +194,7 @@
                 <div class="card-header">
                     <h3 id="plan-schematic-title">Plan Grid Schematic (X–Z) — Click Columns to Edit Height</h3>
                     <div class="btn-group">
+                        <button class="btn btn-sm" id="btn-plan-vbrace-mode" title="Click X-bays and Z-rows on the Plan Grid Schematic to choose Vertical Bracing grids">V-Bracing Grids</button>
                         <button class="btn btn-sm" id="btn-toggle-plan-col-panel" title="Show or hide the Selected / Deleted Columns &amp; Height Overrides panel">▸ Show Col Panel</button>
                         <button class="btn btn-sm" id="btn-plan-sel-all">All</button>
                         <button class="btn btn-sm" id="btn-plan-sel-clear">Clear</button>
@@ -165,7 +212,7 @@
             </div>
         </section>
 
-        <!-- 3. STEEL SECTIONS & UPT -->
+        <!-- 5. STEEL SECTIONS & UPT -->
         <section class="tab-panel" id="tab-sections">
             <div class="card">
                 <div class="card-header"><h3>Built-Up Wide-Flange / Box Section Calculator (STAAD User Table .TXT)</h3><span class="tag tag-green">UNIT METER MTON</span></div>
@@ -195,7 +242,7 @@
             </div>
         </section>
 
-        <!-- 4. FRAMING & BRACING -->
+        <!-- 3. FRAMING & BRACING -->
         <section class="tab-panel" id="tab-framing">
             <div class="card">
                 <div class="card-header"><h3>Member Section &amp; Yield Grade Assignments (IS 800:2007)</h3></div>
@@ -270,6 +317,12 @@
                         </div>
                         <div class="field"><label>Braced X-Bay Nos. (1-based)</label><input type="text" id="fr-br-bays" placeholder="e.g. 1, 7"></div>
                         <div class="field"><label>Bracing Offset Z (±m)</label><input type="number" step="0.05" id="fr-br-offz"></div>
+                        <div class="field"><label title="When enabled and column depth D &gt; 700 mm, places twin Vertical &amp; Main-Frame Horizontal bracings on BOTH column flanges (±D/2 offset) instead of single center bracing">Double-Flange Bracing (D &gt; 700mm)</label>
+                            <select id="fr-br-dbl-flange">
+                                <option value="false">No — Single Plane (Center)</option>
+                                <option value="true">Yes — Both Flanges (±D/2)</option>
+                            </select>
+                        </div>
                         <div class="field"><label title="Design rule keeping diagonal braces between 30° and 60° (~45° preferred)">Bracing Angle Rule</label>
                             <select id="fr-br-angle-max">
                                 <option value="60">30°–60° Rule (~45° preferred)</option>
@@ -292,6 +345,34 @@
                     <div id="fr-brace-grid-picker" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;"></div>
                     <div id="fr-hbrace-grid-picker" style="margin-top:8px;padding:6px 10px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;font-size:11.5px;"></div>
                     <div id="fr-h-brace-summary" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;color:#334155;"></div>
+                    <div style="margin-top:10px;padding:8px 10px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                            <div>
+                                <strong style="font-size:12px;color:#0f766e;">Custom Horizontal Bracings (Any Level &amp; Grid Range)</strong>
+                                <span style="font-size:11px;color:#475569;margin-left:6px;">Automatically splits any vertical bracing in between into two tiers.</span>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-primary" id="btn-add-cust-hbr">+ Add Custom H-Brace</button>
+                        </div>
+                        <table class="data-table" id="cust-hbr-table" style="background:#fff;font-size:11.5px;margin:0;">
+                            <thead><tr><th style="width:40px;">Use</th><th style="width:95px;">Z-Row</th><th style="width:95px;">From X</th><th style="width:95px;">To X</th><th style="width:110px;">Elev (m)</th><th style="width:46px;">Del</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                        <div id="cust-hbr-empty" style="font-size:11px;color:#64748b;padding:4px 2px;">None added.</div>
+                    </div>
+                    <div style="margin-top:10px;padding:8px 10px;background:#f5f3ff;border:1px solid #c4b5fd;border-radius:6px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                            <div>
+                                <strong style="font-size:12px;color:#5b21b6;">Shift / Override Vertical Bracings by Elevation</strong>
+                                <span style="font-size:11px;color:#475569;margin-left:6px;">Move, add, or turn off vertical bracing bays inside a specific elevation range.</span>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-primary" id="btn-add-vbr-shift">+ Add V-Brace Shift</button>
+                        </div>
+                        <table class="data-table" id="vbr-shift-table" style="background:#fff;font-size:11.5px;margin:0;">
+                            <thead><tr><th style="width:40px;">Use</th><th style="width:115px;">Mode</th><th style="width:85px;">Z-Row</th><th style="width:105px;">From Bay</th><th style="width:105px;">To Bay</th><th style="width:95px;">From EL (m)</th><th style="width:95px;">To EL (m)</th><th style="width:46px;">Del</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                        <div id="vbr-shift-empty" style="font-size:11px;color:#64748b;padding:4px 2px;">None added.</div>
+                    </div>
                 </div>
             </div>
             <div class="card">
@@ -403,7 +484,7 @@
             </div>
         </section>
 
-        <!-- 5. LOAD CALCULATIONS -->
+        <!-- 6. LOAD CALCULATIONS -->
         <section class="tab-panel" id="tab-loads">
             <div class="subtabs" id="load-subtabs">
                 <button class="subtab-btn active" data-lsub="dl">Dead &amp; Cladding</button>
@@ -421,7 +502,7 @@
             <div class="subpane" id="lpane-comb"></div>
         </section>
 
-        <!-- 6. 3D STEEL PREVIEW -->
+        <!-- 4. 3D STEEL PREVIEW -->
         <section class="tab-panel" id="tab-preview3d">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
                 <div>
@@ -507,6 +588,7 @@
                         <label class="checkbox-row"><input type="checkbox" id="v-lbl-plates"><span>Show Plate Numbers</span></label>
                         <label class="checkbox-row"><input type="checkbox" id="v-lbl-members"><span>Show All Member Numbers</span></label>
                         <label class="checkbox-row"><input type="checkbox" id="v-lbl-grids" checked><span>Show Grid Labels</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="v-lbl-floors" checked><span>Show Floor Labels</span></label>
                     </div>
 
                     <div id="clip-view-panel" style="border-top:1px solid var(--border-light);padding-top:8px;">

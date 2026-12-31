@@ -103,8 +103,11 @@
                 xSpacings: '9, 6.5, 6.5, 6.5, 6.5, 6.5, 9, 6.5', // 57.0 m (9 grids: 1..9)
                 xLabels: '1, 2, 3, 4, 5, 6, 7, 8, 9',
                 zSpacings: '13.5, 13.5',                         // 27.0 m (3 rows: A, B, C)
-                zLabels: 'A, B, C'
+                zLabels: 'A, B, C',
+                addXGrids: [],                                   // [{ id, label, coordM, enabled }]
+                addZGrids: []                                    // [{ id, label, coordM, enabled }]
             },
+            additionalColumns: [],                               // [{ id, xRef, zRef, baseElev, topElev, connectBeams, enabled }]
             levels: [
                 { id: 'sl_base',   name: 'Base / Pedestal',     category: 'base',  elevation: -1.0,  hasBeams: false, hasDeck: false, deckThkMm: 0,   xRange: '', zRange: '', enabled: true },
                 { id: 'sl_fl1',    name: 'Floor EL +5.250 m',   category: 'floor', elevation: 5.25,  hasBeams: true,  hasDeck: true,  deckThkMm: 175, xRange: '', zRange: '', enabled: true },
@@ -133,9 +136,11 @@
                 secBeamDir: 'Z',           // 'X' | 'Z' | 'both' | 'none'
                 releaseSecBeams: true,
                 verticalBracing: 'x_brace',// 'none' | 'x_brace' | 'chevron'
-                bracingBayIndices: '1, 7', // 1-based X-bays to brace along rows
-                bracingZRows: '',          // Optional Z-grid labels (comma-separated, e.g. 'A, C'; blank = all Z-rows; 'NONE' = none)
+                bracingBayIndices: '',     // 1-based X-bays (synced summary; empty by default = no vertical bracings)
+                bracingZRows: '',          // Legacy Z-grid rows fallback (blank when using bracingCellMap)
+                bracingCellMap: {},        // Independent per-grid V-bracing map: { '<Z_ROW_UPPER>:<1based_bay>': true }
                 bracingOffsetZ: 0.5,       // MEMBER OFFSET Z (±m) matching Gypsum A/B/C row bracings
+                doubleFlangeBracing: false,// When column depth D > 700 mm, add vertical bracings on BOTH flanges (±D/2) instead of center
                 horizontalPlanBracing: true,
                 horizontalBracingLevels: 'all', // 'all' | 'roof' | 'floor'
                 mainFrameHorizBracing: true,    // Horizontal bracing/strut in vertical Main Frame elevation (longitudinal X only)
@@ -145,6 +150,8 @@
                 braceAngleMaxDeg: 60,           // Vertical bracing angle rule: 30°–60° (~45° preferred)
                 braceAngleMinDeg: 30,
                 disabledHBraceKeys: {},         // Map of horizontal bracing level keys removed by user
+                customHBraces: [],              // [{ id, elevM, zRow, xFrom, xTo, enabled }]
+                vertBraceShifts: [],            // [{ id, mode: 'shift'|'add'|'off', zRow, fromBay, toBay, elevMin, elevMax, enabled }]
                 deckPlateEnabled: true,
                 supportType: 'ENFORCED BUT MZ', // 'FIXED' | 'PINNED' | 'ENFORCED BUT MZ' | 'FIXED BUT' | 'ENFORCED BUT'
                 supportReleases: ['MZ'],        // Released DOFs for 'FIXED BUT' / 'ENFORCED BUT': FX, FY, FZ, MX, MY, MZ
@@ -256,7 +263,9 @@
             { id: 'sl_fl1',  name: 'Mezzanine EL +5.0 m', category: 'floor', elevation: 5.0, hasBeams: true, hasDeck: true, deckThkMm: 150, xRange: '', zRange: '', enabled: true },
             { id: 'sl_rf',   name: 'Main Roof EL +10.0 m', category: 'roof', elevation: 10.0, roofType: 'main', hasBeams: true, hasDeck: true, deckThkMm: 125, xRange: '', zRange: '', enabled: true }
         ];
-        p.framing.bracingBayIndices = '1, 4';
+        p.framing.bracingBayIndices = '';
+        p.framing.bracingZRows = '';
+        p.framing.bracingCellMap = {};
         p.loads.crane.enabled = false;
         return p;
     };
@@ -300,26 +309,41 @@
             return nd;
         }
 
-        // Main Roof vs Other Roof stopping logic
-        var mainRoofElev = null;
-        activeLevels.forEach(function (lv) {
-            if (lv.category === 'roof' && lv.roofType !== 'other') {
-                if (mainRoofElev === null || lv.elevation > mainRoofElev) mainRoofElev = lv.elevation;
-            }
-        });
+        // Main Roof & Other Roof stopping logic:
+        // If a level (roof main OR other, or highest floor) covers a grid, columns & bracings stop
+        // at that level unless a HIGHER enabled floor or roof also covers that grid!
+        var _rangeCache = Object.create(null);
         function rangeFor(lv) {
-            return {
-                x: parseRangeIndices(lv.xRange, xLabels),
-                z: parseRangeIndices(lv.zRange, zLabels)
-            };
+            var ck = String(lv.id || lv.name || '') + '|' + String(lv.xRange || '') + '|' + String(lv.zRange || '');
+            if (!_rangeCache[ck]) {
+                _rangeCache[ck] = {
+                    x: parseRangeIndices(lv.xRange, xLabels),
+                    z: parseRangeIndices(lv.zRange, zLabels)
+                };
+            }
+            return _rangeCache[ck];
         }
-        function isOtherRoofAboveMain(lv) {
-            return lv.category === 'roof' && lv.roofType === 'other' && mainRoofElev !== null && lv.elevation > mainRoofElev + 1e-5;
-        }
-        function colAllowed(lv, ix, iz) {
-            if (!isOtherRoofAboveMain(lv)) return true;
+        function levelCoversGrid(lv, ix, iz) {
+            if (!lv || lv.category === 'base') return true;
             var rg = rangeFor(lv);
             return ix >= rg.x.min && ix <= rg.x.max && iz >= rg.z.min && iz <= rg.z.max;
+        }
+        var _natMaxCache = Object.create(null);
+        function getNaturalMaxElev(ix, iz) {
+            var ck = ix + '-' + iz;
+            if (_natMaxCache[ck] !== undefined) return _natMaxCache[ck];
+            var maxE = activeLevels.length ? activeLevels[0].elevation : 0;
+            for (var li = 1; li < activeLevels.length; li++) {
+                if (levelCoversGrid(activeLevels[li], ix, iz)) {
+                    maxE = activeLevels[li].elevation;
+                }
+            }
+            _natMaxCache[ck] = maxE;
+            return maxE;
+        }
+        function colAllowed(lv, ix, iz) {
+            if (!lv || lv.category === 'base') return true;
+            return lv.elevation <= getNaturalMaxElev(ix, iz) + 1e-5;
         }
         var earlyColOvMap = (project.columnOverrides && typeof project.columnOverrides === 'object') ? project.columnOverrides : {};
         function isColDeleted(ix, iz) {
@@ -412,11 +436,12 @@
 
         function addMem(a, b, meta) {
             if (a.id === b.id) return null;
-            var gk = (meta && meta.geomKey) || makeMemKey(a, b, meta && meta.kind);
+            var fTag = (meta && meta.flangeTag) ? (':' + meta.flangeTag) : '';
+            var gk = (meta && meta.geomKey) || (makeMemKey(a, b, meta && meta.kind) + fTag);
             if (!meta || !meta.isCustom) {
                 if (removedMembers[gk]) return null;
             }
-            var pk = a.id < b.id ? (a.id + '-' + b.id) : (b.id + '-' + a.id);
+            var pk = (a.id < b.id ? (a.id + '-' + b.id) : (b.id + '-' + a.id)) + fTag;
             if (pairSet[pk]) return null;
             pairSet[pk] = true;
             var len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
@@ -432,20 +457,127 @@
         var plates = [], nextP = 1;
         var fr = project.framing || {};
         var secs = project.sections || {};
-        var braceBays = String(fr.bracingBayIndices || '').split(/[\s,;]+/).map(function (s) { return parseInt(s, 10) - 1; }).filter(function (v) { return isFinite(v) && v >= 0 && v < xCoords.length - 1; });
-        var rawZStr = String(fr.bracingZRows || '').trim();
-        var braceRowSet = Object.create(null);
         var zUpper = zLabels.map(function (l) { return String(l).trim().toUpperCase(); });
+        var useCellMap = Boolean(fr.bracingCellMap && typeof fr.bracingCellMap === 'object');
+        var legacyBraceBaySet = Object.create(null);
+        String(fr.bracingBayIndices || '').split(/[\s,;]+/).map(function (s) { return parseInt(s, 10) - 1; }).filter(function (v) { return isFinite(v) && v >= 0 && v < xCoords.length - 1; }).forEach(function (bi) {
+            legacyBraceBaySet[bi] = true;
+        });
+        var rawZStr = String(fr.bracingZRows || '').trim();
+        var legacyBraceRowSet = Object.create(null);
         if (!rawZStr) {
-            for (var rzi = 0; rzi < zCoords.length; rzi++) braceRowSet[rzi] = true;
+            for (var rzi = 0; rzi < zCoords.length; rzi++) legacyBraceRowSet[rzi] = true;
         } else if (rawZStr.toUpperCase() !== 'NONE') {
             rawZStr.split(/[\s,;]+/).map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean).forEach(function (lbl) {
                 var zi = zUpper.indexOf(lbl);
-                if (zi !== -1) braceRowSet[zi] = true;
+                if (zi !== -1) legacyBraceRowSet[zi] = true;
             });
         }
+        function isVertBraceActive(rz, bi) {
+            if (bi < 0 || bi >= xCoords.length - 1 || rz < 0 || rz >= zCoords.length) return false;
+            if (useCellMap) return Boolean(fr.bracingCellMap[zUpper[rz] + ':' + (bi + 1)]);
+            return Boolean(legacyBraceBaySet[bi] && legacyBraceRowSet[rz]);
+        }
+        var braceBaySet = Object.create(null);
+        var braceRowSet = Object.create(null);
+        for (var rzd = 0; rzd < zCoords.length; rzd++) {
+            for (var bid = 0; bid < xCoords.length - 1; bid++) {
+                if (isVertBraceActive(rzd, bid)) {
+                    braceBaySet[bid] = true;
+                    braceRowSet[rzd] = true;
+                }
+            }
+        }
+        var braceBays = [];
+        for (var bik = 0; bik < xCoords.length - 1; bik++) { if (braceBaySet[bik]) braceBays.push(bik); }
         var activeBraceRows = [];
         for (var rzk = 0; rzk < zCoords.length; rzk++) { if (braceRowSet[rzk]) activeBraceRows.push(rzk); }
+
+        // Resolve Custom Horizontal Bracings (any elevation & custom X-grid range along a Z-row)
+        var xUpperLbls = xLabels.map(function (l) { return String(l).trim().toUpperCase(); });
+        var rawCustHBr = Array.isArray(fr.customHBraces) ? fr.customHBraces : [];
+        var resolvedCustomHB = [];
+        var customColSplits = Object.create(null);
+        function addCustomColSplit(ix, iz, yVal) {
+            var ck = ix + '-' + iz;
+            if (!customColSplits[ck]) customColSplits[ck] = [];
+            var rv = r(yVal, 4);
+            if (!customColSplits[ck].some(function (v) { return Math.abs(v - rv) < 1e-3; })) {
+                customColSplits[ck].push(rv);
+            }
+        }
+        rawCustHBr.forEach(function (ch, idx) {
+            if (!ch || ch.enabled === false) return;
+            var elev = Number(ch.elevM);
+            if (!isFinite(elev)) return;
+            var rz = zUpper.indexOf(String(ch.zRow || '').trim().toUpperCase());
+            var ixA = xUpperLbls.indexOf(String(ch.xFrom || '').trim().toUpperCase());
+            var ixB = xUpperLbls.indexOf(String(ch.xTo || '').trim().toUpperCase());
+            if (rz === -1 || ixA === -1 || ixB === -1 || ixA === ixB) return;
+            var loX = Math.min(ixA, ixB), hiX = Math.max(ixA, ixB);
+            resolvedCustomHB.push({
+                id: String(ch.id || ('chb_' + idx)),
+                elevM: r(elev, 4),
+                rz: rz, ixFrom: loX, ixTo: hiX
+            });
+            for (var cx = loX; cx <= hiX; cx++) {
+                addCustomColSplit(cx, rz, elev);
+            }
+        });
+
+        // Resolve Vertical Bracing Shifts / Overrides by Elevation
+        var rawVBShifts = Array.isArray(fr.vertBraceShifts) ? fr.vertBraceShifts : [];
+        var resolvedVBShifts = rawVBShifts.filter(function (s) { return s && s.enabled !== false; }).map(function (s) {
+            var rz = zUpper.indexOf(String(s.zRow || '').trim().toUpperCase());
+            var fBay = parseInt(s.fromBay, 10);
+            var tBay = parseInt(s.toBay, 10);
+            var eLo = isFinite(Number(s.elevMin)) ? Number(s.elevMin) : -1e9;
+            var eHi = isFinite(Number(s.elevMax)) ? Number(s.elevMax) : 1e9;
+            if (eHi < eLo) { var tmpE = eLo; eLo = eHi; eHi = tmpE; }
+            return {
+                mode: s.mode || 'shift',
+                rz: rz,
+                fromBay: isFinite(fBay) ? fBay : -1,
+                toBay: isFinite(tBay) ? tBay : -1,
+                elevMin: eLo,
+                elevMax: eHi
+            };
+        }).filter(function (s) { return s.rz !== -1; });
+        function isVertBraceActiveAtElev(rz, bi, y1, y2) {
+            var active = isVertBraceActive(rz, bi);
+            if (!resolvedVBShifts.length) return active;
+            var yMid = (y1 + y2) * 0.5;
+            var bNum = bi + 1;
+            for (var si = 0; si < resolvedVBShifts.length; si++) {
+                var sh = resolvedVBShifts[si];
+                if (sh.rz !== rz) continue;
+                if (yMid < sh.elevMin - 0.01 || yMid > sh.elevMax + 0.01) continue;
+                if (sh.mode === 'shift') {
+                    if (bNum === sh.fromBay) active = false;
+                    if (bNum === sh.toBay) active = true;
+                } else if (sh.mode === 'add') {
+                    if (bNum === sh.toBay) active = true;
+                } else if (sh.mode === 'off') {
+                    if (bNum === sh.fromBay) active = false;
+                }
+            }
+            return active;
+        }
+        function customHBOnBayRow(bi, rz, y1, y2) {
+            var hits = [];
+            for (var ci = 0; ci < resolvedCustomHB.length; ci++) {
+                var ch = resolvedCustomHB[ci];
+                if (ch.rz === rz && bi >= ch.ixFrom && bi < ch.ixTo && ch.elevM > y1 + 0.05 && ch.elevM < y2 - 0.05) {
+                    hits.push(ch.elevM);
+                }
+            }
+            if (scHasTripleHBr && hBraceBaySet[bi] && hBraceRowSet[rz] &&
+                (isColStepped(bi, rz) || isColStepped(bi + 1, rz)) &&
+                scTripleElev > y1 + 0.05 && scTripleElev < y2 - 0.05) {
+                hits.push(scTripleElev);
+            }
+            return Array.from(new Set(hits.map(function (v) { return r(v, 4); }))).sort(function (a, b) { return a - b; });
+        }
 
         // Main Frame Horizontal Bracing grid filters (STRICTLY longitudinal X only; no transverse Z struts;
         // every Z-row MUST also have vertical bracing ON in braceRowSet!)
@@ -472,6 +604,22 @@
         for (var hbik = 0; hbik < xCoords.length - 1; hbik++) { if (hBraceBaySet[hbik]) activeHBraceBays.push(hbik); }
         var activeHBraceRows = [];
         for (var hrik = 0; hrik < zCoords.length; hrik++) { if (hBraceRowSet[hrik]) activeHBraceRows.push(hrik); }
+
+        // Stepped Column 3-Strut Horizontal Bracing level (300 mm below step elevation when D > 700 mm)
+        var scLowDMm = Number(secs.column && secs.column.dMm) || 0;
+        var scUpDMm = Number(scUpperSec && scUpperSec.dMm) || 0;
+        var scHasTripleHBr = Boolean(scEnabled && scLowDMm > 700);
+        var scTripleElev = scHasTripleHBr ? r(scStepElev - 0.30, 4) : null;
+        if (scHasTripleHBr) {
+            for (var scix = 0; scix < xCoords.length; scix++) {
+                for (var sciz = 0; sciz < zCoords.length; sciz++) {
+                    if (!isColStepped(scix, sciz) || isColDeleted(scix, sciz)) continue;
+                    if (!hBraceRowSet[sciz]) continue;
+                    var touchesActiveBay = (scix > 0 && hBraceBaySet[scix - 1]) || (scix < xCoords.length - 1 && hBraceBaySet[scix]);
+                    if (touchesActiveBay) addCustomColSplit(scix, sciz, scTripleElev);
+                }
+            }
+        }
         var hPlanEnabled = Boolean(fr.horizontalPlanBracing);
         var hFrameEnabled = fr.mainFrameHorizBracing !== undefined ? Boolean(fr.mainFrameHorizBracing) : true;
         var hLevelsMode = fr.horizontalBracingLevels || 'all';
@@ -491,6 +639,7 @@
             return braceBays.some(function (bi) {
                 for (var ri = 0; ri < activeBraceRows.length; ri++) {
                     var rz = activeBraceRows[ri];
+                    if (!isVertBraceActive(rz, bi)) continue;
                     var okBelow = prevLv && colAllowed(lv, bi, rz) && colAllowed(lv, bi + 1, rz);
                     var okAbove = nextLv && colAllowed(nextLv, bi, rz) && colAllowed(nextLv, bi + 1, rz);
                     if (okBelow || okAbove) return true;
@@ -670,6 +819,7 @@
                         if (bayW <= 0) return;
                         for (var ri = 0; ri < activeBraceRows.length; ri++) {
                             var rz = activeBraceRows[ri];
+                            if (!isVertBraceActive(rz, bi)) continue;
                             if (!colAllowed(slt, bi, rz) || !colAllowed(slt, bi + 1, rz)) continue;
                             hasValidBrace = true;
                             var run = (fr.verticalBracing === 'chevron') ? (bayW * 0.5) : bayW;
@@ -808,7 +958,7 @@
                 return {
                     id: op.id || '',
                     label: op.label || 'Opening',
-                    levelId: op.levelId || 'all_floors_roofs',
+                    levelId: op.levelId || '',
                     xMin: Math.min.apply(null, xs),
                     xMax: Math.max.apply(null, xs),
                     zMin: Math.min.apply(null, zs),
@@ -827,7 +977,7 @@
             return {
                 id: op.id || '',
                 label: op.label || 'Opening',
-                levelId: op.levelId || 'all_floors_roofs',
+                levelId: op.levelId || '',
                 xMin: r(Math.min(Number(op.x1), Number(op.x2)), 4),
                 xMax: r(Math.max(Number(op.x1), Number(op.x2)), 4),
                 zMin: r(Math.min(Number(op.z1), Number(op.z2)), 4),
@@ -839,10 +989,17 @@
         }).filter(Boolean);
         function levelMatchesOpening(lv, op) {
             if (!lv || !op || lv.category === 'base') return false;
-            if (op.levelId === 'all' || op.levelId === 'all_floors_roofs') return lv.category === 'floor' || lv.category === 'roof';
-            if (op.levelId === 'all_floors') return lv.category === 'floor';
-            if (op.levelId === 'all_roofs') return lv.category === 'roof';
-            return op.levelId === lv.id;
+            var opLv = String(op.levelId || '').trim();
+            if (!opLv) {
+                // Blank levelId applies ONLY to the lowest non-base floor (never silently leaks to upper floors!)
+                var firstFloor = activeLevels.find(function (l) { return l.category === 'floor'; }) || activeLevels[1];
+                return Boolean(firstFloor && firstFloor.id && lv.id === firstFloor.id);
+            }
+            if (opLv === 'all' || opLv === 'all_floors_roofs') return lv.category === 'floor' || lv.category === 'roof';
+            if (opLv === 'all_floors') return lv.category === 'floor';
+            if (opLv === 'all_roofs') return lv.category === 'roof';
+            if (!lv.id) return false;
+            return opLv === lv.id;
         }
         function distPointToSeg2D(px, pz, ax, az, bx, bz) {
             var dx = bx - ax, dz = bz - az;
@@ -981,10 +1138,7 @@
             var key = xLabels[ix] + '-' + zLabels[iz];
             var ov = colOvMap[key] || null;
             var defBase = activeLevels.length ? activeLevels[0].elevation : 0;
-            var defTop = defBase;
-            for (var li = activeLevels.length - 1; li >= 0; li--) {
-                if (colAllowed(activeLevels[li], ix, iz)) { defTop = activeLevels[li].elevation; break; }
-            }
+            var defTop = getNaturalMaxElev(ix, iz);
             var baseY = (ov && ov.baseElev !== undefined && ov.baseElev !== null && ov.baseElev !== '' && isFinite(Number(ov.baseElev))) ? r(Number(ov.baseElev), 4) : defBase;
             var topY = (ov && ov.topElev !== undefined && ov.topElev !== null && ov.topElev !== '' && isFinite(Number(ov.topElev))) ? r(Number(ov.topElev), 4) : defTop;
             if (topY < baseY + 0.1) topY = r(baseY + 0.1, 4);
@@ -1044,6 +1198,11 @@
                         });
                     }
                 }
+                if (customColSplits[ix + '-' + iz]) {
+                    customColSplits[ix + '-' + iz].forEach(function (yv) {
+                        if (yv > csp.baseY + 1e-4 && yv < csp.topY - 1e-4) yList.push(yv);
+                    });
+                }
                 yList = Array.from(new Set(yList.map(function (v) { return r(v, 4); }))).sort(function (a, b) { return a - b; });
                 for (var ci = 0; ci < yList.length - 1; ci++) {
                     var y1 = yList[ci], y2 = yList[ci + 1];
@@ -1074,6 +1233,92 @@
                 }
             }
         }
+
+        // Resolve Additional Grids (X & Z) and Additional Columns (decoupled from main structural framing grids)
+        var rawAddX = Array.isArray(project.geometry && project.geometry.addXGrids) ? project.geometry.addXGrids : [];
+        var rawAddZ = Array.isArray(project.geometry && project.geometry.addZGrids) ? project.geometry.addZGrids : [];
+        var resolvedAddX = rawAddX.filter(function (g) { return g && g.enabled !== false && isFinite(Number(g.coordM)); }).map(function (g, i) {
+            return { id: String(g.id || ('ax_' + i)), label: String(g.label || ('X+' + (i + 1))).trim(), coordM: r(Number(g.coordM), 4), enabled: true };
+        }).sort(function (a, b) { return a.coordM - b.coordM; });
+        var resolvedAddZ = rawAddZ.filter(function (g) { return g && g.enabled !== false && isFinite(Number(g.coordM)); }).map(function (g, i) {
+            return { id: String(g.id || ('az_' + i)), label: String(g.label || ('Z+' + (i + 1))).trim(), coordM: r(Number(g.coordM), 4), enabled: true };
+        }).sort(function (a, b) { return a.coordM - b.coordM; });
+        var addXById = Object.create(null); resolvedAddX.forEach(function (g) { addXById[g.id] = g; });
+        var addZById = Object.create(null); resolvedAddZ.forEach(function (g) { addZById[g.id] = g; });
+        function resolveGridRef(ref, axis) {
+            var s = String(ref || '');
+            if (s.indexOf('main:') === 0) {
+                var mi = parseInt(s.slice(5), 10);
+                var coords = axis === 'X' ? xCoords : zCoords;
+                var labels = axis === 'X' ? xLabels : zLabels;
+                if (isFinite(mi) && mi >= 0 && mi < coords.length) return { coord: coords[mi], label: labels[mi], isMain: true, mainIdx: mi, ref: s };
+                return null;
+            }
+            var gMap = axis === 'X' ? addXById : addZById;
+            if (gMap[s]) return { coord: gMap[s].coordM, label: gMap[s].label, isMain: false, mainIdx: -1, ref: s };
+            return null;
+        }
+        var defAddBaseY = activeLevels.length ? activeLevels[0].elevation : 0;
+        var defAddTopY = activeLevels.length ? activeLevels[activeLevels.length - 1].elevation : 10;
+        var rawAddCols = Array.isArray(project.additionalColumns) ? project.additionalColumns : [];
+        var resolvedAddCols = [];
+        var seenAddColCoord = Object.create(null);
+        rawAddCols.forEach(function (ac, idx) {
+            if (!ac || ac.enabled === false) return;
+            var rxRef = resolveGridRef(ac.xRef, 'X');
+            var rzRef = resolveGridRef(ac.zRef, 'Z');
+            if (!rxRef || !rzRef) return;
+            // Skip duplicate if exact same XY matches an active main column or already-added additional column
+            var ck = rxRef.coord.toFixed(3) + '|' + rzRef.coord.toFixed(3);
+            if (seenAddColCoord[ck]) return;
+            var hitsMain = false;
+            for (var hix = 0; hix < xCoords.length; hix++) {
+                if (Math.abs(xCoords[hix] - rxRef.coord) > 1e-3) continue;
+                for (var hiz = 0; hiz < zCoords.length; hiz++) {
+                    if (Math.abs(zCoords[hiz] - rzRef.coord) <= 1e-3 && !isColDeleted(hix, hiz)) { hitsMain = true; break; }
+                }
+            }
+            if (hitsMain) return;
+            seenAddColCoord[ck] = true;
+            var bY = (ac.baseElev !== '' && ac.baseElev !== null && ac.baseElev !== undefined && isFinite(Number(ac.baseElev))) ? r(Number(ac.baseElev), 4) : defAddBaseY;
+            var tY = (ac.topElev !== '' && ac.topElev !== null && ac.topElev !== undefined && isFinite(Number(ac.topElev))) ? r(Number(ac.topElev), 4) : defAddTopY;
+            if (tY <= bY + 0.05) return;
+            resolvedAddCols.push({
+                id: String(ac.id || ('ac_' + idx)),
+                key: rxRef.label + '-' + rzRef.label,
+                xRef: rxRef.ref, zRef: rzRef.ref,
+                xLabel: rxRef.label, zLabel: rzRef.label,
+                x: rxRef.coord, z: rzRef.coord,
+                baseY: bY, topY: tY, height: r(tY - bY, 3),
+                connectBeams: Boolean(ac.connectBeams),
+                onMainXIdx: rxRef.isMain ? rxRef.mainIdx : -1,
+                onMainZIdx: rzRef.isMain ? rzRef.mainIdx : -1
+            });
+        });
+
+        // Generate Additional Columns vertically across all active levels within [baseY, topY]
+        resolvedAddCols.forEach(function (ac) {
+            var yListA = [ac.baseY, ac.topY];
+            for (var liA = 1; liA < activeLevels.length; liA++) {
+                var lvA = activeLevels[liA];
+                if (lvA.elevation > ac.baseY + 1e-4 && lvA.elevation < ac.topY - 1e-4) yListA.push(lvA.elevation);
+            }
+            yListA = Array.from(new Set(yListA.map(function (v) { return r(v, 4); }))).sort(function (a, b) { return a - b; });
+            for (var ciA = 0; ciA < yListA.length - 1; ciA++) {
+                var ay1 = yListA[ciA], ay2 = yListA[ciA + 1];
+                if (ay2 - ay1 < 1e-4) continue;
+                var lvMA = activeLevels.find(function (l) { return Math.abs(l.elevation - ay2) < 0.05; });
+                var nA1 = getNode(ac.x, ay1, ac.z, { gridLabel: ac.key, levelName: ciA === 0 ? 'Base' : (lvMA ? lvMA.name : 'Add Col'), isSupport: ciA === 0 });
+                var nA2 = getNode(ac.x, ay2, ac.z, { gridLabel: ac.key, levelName: lvMA ? lvMA.name : ('EL ' + ay2 + 'm') });
+                addMem(nA1, nA2, {
+                    kind: 'column',
+                    isAdditionalCol: true,
+                    levelName: lvMA ? lvMA.name : ('EL ' + ay2 + 'm'),
+                    gridInfo: ac.key + ' (Add)',
+                    section: secs.column, dMm: secs.column.dMm, bfMm: secs.column.bfMm, beta: secs.column.beta || 0
+                });
+            }
+        });
 
         // 3. Beams, Secondary Beams, Deck Plates & Horizontal Plan Bracing
         var secDir = fr.secBeamDir || 'Z';
@@ -1135,7 +1380,7 @@
                     if (bi < rg.x.min || bi >= rg.x.max) return;
                     var midX = r((xCoords[bi] + xCoords[bi + 1]) * 0.5, 4);
                     for (var rz = rg.z.min; rz <= rg.z.max; rz++) {
-                        if (braceRowSet[rz] && colAllowed(lv, bi, rz) && colAllowed(lv, bi + 1, rz)) {
+                        if (isVertBraceActive(rz, bi) && colAllowed(lv, bi, rz) && colAllowed(lv, bi + 1, rz)) {
                             zSplits[rz].push(midX);
                         }
                     }
@@ -1235,7 +1480,7 @@
                     if (bi < rg.x.min || bi >= rg.x.max) return;
                     var midX = r((xCoords[bi] + xCoords[bi + 1]) * 0.5, 4);
                     for (var rz = rg.z.min; rz <= rg.z.max; rz++) {
-                        if (braceRowSet[rz] && xCovered[rz][bi] && colAllowed(lv, bi, rz) && colAllowed(lv, bi + 1, rz)) {
+                        if (isVertBraceActive(rz, bi) && xCovered[rz][bi] && colAllowed(lv, bi, rz) && colAllowed(lv, bi + 1, rz)) {
                             zSplits[rz].push(midX);
                         }
                     }
@@ -1253,6 +1498,53 @@
                     }
                 }
             }
+
+            // Ensure Additional Columns split any main beam they sit on (and enclosing main beams when Tie Beams is enabled)
+            var lvAddCols = resolvedAddCols.filter(function (ac) {
+                return y > ac.baseY + 1e-4 && y <= ac.topY + 1e-4;
+            });
+            var addColTies = [];
+            lvAddCols.forEach(function (ac) {
+                // If column lies on a main X-grid line, split that Z main beam at ac.z
+                for (var axI = rg.x.min; axI <= rg.x.max; axI++) {
+                    if (Math.abs(xCoords[axI] - ac.x) <= 1e-3 && ac.z >= zCoords[rg.z.min] - 1e-3 && ac.z <= zCoords[rg.z.max] + 1e-3) {
+                        xSplits[axI].push(ac.z);
+                    }
+                }
+                // If column lies on a main Z-grid line, split that X main beam at ac.x
+                for (var azI = rg.z.min; azI <= rg.z.max; azI++) {
+                    if (Math.abs(zCoords[azI] - ac.z) <= 1e-3 && ac.x >= xCoords[rg.x.min] - 1e-3 && ac.x <= xCoords[rg.x.max] + 1e-3) {
+                        zSplits[azI].push(ac.x);
+                    }
+                }
+                if (!ac.connectBeams) return;
+                // Find enclosing main X indices and Z indices for optional tie beams
+                var ixL = -1, ixR = -1, izD = -1, izU = -1;
+                for (var fx = rg.x.min; fx <= rg.x.max; fx++) {
+                    if (xCoords[fx] <= ac.x + 1e-3) ixL = fx;
+                    if (ixR === -1 && xCoords[fx] >= ac.x - 1e-3) ixR = fx;
+                }
+                for (var fz = rg.z.min; fz <= rg.z.max; fz++) {
+                    if (zCoords[fz] <= ac.z + 1e-3) izD = fz;
+                    if (izU === -1 && zCoords[fz] >= ac.z - 1e-3) izU = fz;
+                }
+                if (ixL !== -1 && Math.abs(xCoords[ixL] - ac.x) > 0.05) {
+                    xSplits[ixL].push(ac.z);
+                    addColTies.push({ isAlongZ: false, fixed: ac.z, a: xCoords[ixL], b: ac.x, key: ac.key });
+                }
+                if (ixR !== -1 && Math.abs(xCoords[ixR] - ac.x) > 0.05) {
+                    xSplits[ixR].push(ac.z);
+                    addColTies.push({ isAlongZ: false, fixed: ac.z, a: ac.x, b: xCoords[ixR], key: ac.key });
+                }
+                if (izD !== -1 && Math.abs(zCoords[izD] - ac.z) > 0.05) {
+                    zSplits[izD].push(ac.x);
+                    addColTies.push({ isAlongZ: true, fixed: ac.x, a: zCoords[izD], b: ac.z, key: ac.key });
+                }
+                if (izU !== -1 && Math.abs(zCoords[izU] - ac.z) > 0.05) {
+                    zSplits[izU].push(ac.x);
+                    addColTies.push({ isAlongZ: true, fixed: ac.x, a: ac.z, b: zCoords[izU], key: ac.key });
+                }
+            });
 
             // Main Beams along X (merged continuously between surviving columns; follows stepped column Z above stepElevM!)
             for (var iz = rg.z.min; iz <= rg.z.max; iz++) {
@@ -1328,6 +1620,10 @@
                     }
                 }
             }
+            // Optional tie beams connecting Additional Columns to enclosing main grid lines (clipped around openings)
+            addColTies.forEach(function (ct) {
+                addClippedSecBeam(ct.isAlongZ, ct.fixed, ct.a, ct.b, 'ADD-COL ' + ct.key, null);
+            });
             // Opening trimmer edge beams (frame rectangular or arbitrary polygon cutout boundaries cleanly)
             var lvMinX = xCoords[rg.x.min], lvMaxX = xCoords[rg.x.max];
             var lvMinZ = zCoords[rg.z.min], lvMaxZ = zCoords[rg.z.max];
@@ -1499,6 +1795,7 @@
                     if (!hBraceRowSet[rz]) continue;
                     if (isColDeleted(bi, rz) || isColDeleted(bi + 1, rz)) continue;
                     if (!colAllowed(lv, bi, rz) || !colAllowed(lv, bi + 1, rz)) continue;
+                    if (!colCoversElev(bi, rz, yF) || !colCoversElev(bi + 1, rz, yF)) continue;
                     // Check if a main beam already spans this bay at the exact same elevation (e.g. non-dropped level with beams)
                     var hasBeamInBay = !fhb.isDropped && lv.hasBeams &&
                         bi >= rg.x.min && bi < rg.x.max &&
@@ -1507,7 +1804,7 @@
 
                     var fZ1 = getColZAtElev(bi, rz, yF), fZ2 = getColZAtElev(bi + 1, rz, yF);
                     var fMidX = (xCoords[bi] + xCoords[bi + 1]) * 0.5;
-                    var fSplits = (fhb.splitBracedMid && braceBaySet[bi] && braceRowSet[rz]) ? [fMidX] : null;
+                    var fSplits = (fhb.splitBracedMid && isVertBraceActive(rz, bi)) ? [fMidX] : null;
                     var fSegs = clipSpanAgainstOpenings(false, fZ1, xCoords[bi], xCoords[bi + 1], lvFOpenings, fSplits);
                     if (!fSegs.length) continue;
 
@@ -1528,18 +1825,34 @@
                         var nFL = getNode(xCoords[bi], yF, fZ1, { levelName: lv.name });
                         var nFMid = getNode(fMidX, yF, r((fZ1 + fZ2) * 0.5, 4), { levelName: lv.name });
                         var nFR = getNode(xCoords[bi + 1], yF, fZ2, { levelName: lv.name });
-                        addMem(nFL, nFMid, Object.assign({}, baseFMeta, { releaseStart: 'MY MZ' }));
-                        addMem(nFMid, nFR, Object.assign({}, baseFMeta, { releaseEnd: 'MY MZ' }));
+                        addHBraceWithFlangeRule(nFL, nFMid, Object.assign({}, baseFMeta, { releaseStart: 'MY MZ' }), bi, rz, yF);
+                        addHBraceWithFlangeRule(nFMid, nFR, Object.assign({}, baseFMeta, { releaseEnd: 'MY MZ' }), bi, rz, yF);
                     } else {
                         for (var fsi = 0; fsi < fSegs.length; fsi++) {
                             var nfA = getNode(fSegs[fsi][0], yF, fZ1, { levelName: lv.name });
                             var nfB = getNode(fSegs[fsi][1], yF, fZ2, { levelName: lv.name });
-                            addMem(nfA, nfB, Object.assign({}, baseFMeta, { releasePinned: true }));
+                            addHBraceWithFlangeRule(nfA, nfB, Object.assign({}, baseFMeta, { releasePinned: true }), bi, rz, yF);
                         }
                     }
                 }
             }
         });
+
+        // Helper: applies Double-Flange (±D/2 offset) rule to Main Frame / Mid-Split / Custom H-bracings when column depth > 700 mm
+        function addHBraceWithFlangeRule(a, b, meta, bi, rz, yRef) {
+            var colDHere = (isColStepped(bi, rz) && yRef > scStepElev + 1e-4) ? (Number(scUpperSec.dMm) || 0) : (Number(secs.column && secs.column.dMm) || 0);
+            if (Boolean(fr.doubleFlangeBracing) && colDHere > 700) {
+                var fOff = r((colDHere / 1000) * 0.5, 4);
+                [{ off: -fOff, tag: 'F-', lbl: ' [F-]' }, { off: fOff, tag: 'F+', lbl: ' [F+]' }].forEach(function (fp) {
+                    addMem(a, b, Object.assign({}, meta, {
+                        gridInfo: (meta.gridInfo || '') + fp.lbl,
+                        offsetZ: fp.off, flangeTag: fp.tag, isDoubleFlange: true
+                    }));
+                });
+            } else {
+                addMem(a, b, meta);
+            }
+        }
 
         // 3B-ii. Intermediate Main Frame Horizontal Bracings (Rule 3: keep vertical bracing within 30°–60°).
         Object.keys(midSplitByStory).forEach(function (idxStr) {
@@ -1568,22 +1881,110 @@
                             bfMm: secs.bracingHoriz.bfMm,
                             isTruss: false
                         };
-                        if (ms.splitBracedMid && braceBaySet[bi] && braceRowSet[rz]) {
+                        if (ms.splitBracedMid && isVertBraceActive(rz, bi)) {
                             var nMMid = getNode((xCoords[bi] + xCoords[bi + 1]) * 0.5, yM, zCoords[rz], { levelName: 'Mid H-BR EL ' + fmtNum(yM, 2) + 'm' });
-                            addMem(nML, nMMid, Object.assign({}, mMeta, { releaseStart: 'MY MZ' }));
-                            addMem(nMMid, nMR, Object.assign({}, mMeta, { releaseEnd: 'MY MZ' }));
+                            addHBraceWithFlangeRule(nML, nMMid, Object.assign({}, mMeta, { releaseStart: 'MY MZ' }), bi, rz, yM);
+                            addHBraceWithFlangeRule(nMMid, nMR, Object.assign({}, mMeta, { releaseEnd: 'MY MZ' }), bi, rz, yM);
                         } else {
-                            addMem(nML, nMR, Object.assign({}, mMeta, { releasePinned: true }));
+                            addHBraceWithFlangeRule(nML, nMR, Object.assign({}, mMeta, { releasePinned: true }), bi, rz, yM);
                         }
                     }
                 }
             });
         });
 
-        // 4. Vertical Bracings (X-Brace or Chevron) in selected X-bays along every Z row.
-        //    Connects node-to-node between horizontal bracing work lines (TOS − 250 mm for all floors & roofs).
-        //    If a story exceeds braceAngleMaxDeg (default 60°), splits into equal sub-tiers within 30°–60°.
-        if (fr.verticalBracing && fr.verticalBracing !== 'none' && braceBays.length > 0) {
+        // 3C. Custom Horizontal Bracings (at ANY custom elevation & between custom X-grids along a Z-row)
+        resolvedCustomHB.forEach(function (ch) {
+            var yC = ch.elevM;
+            var rz = ch.rz;
+            for (var bi = ch.ixFrom; bi < ch.ixTo; bi++) {
+                if (isColDeleted(bi, rz) || isColDeleted(bi + 1, rz)) continue;
+                if (!colCoversElev(bi, rz, yC) || !colCoversElev(bi + 1, rz, yC)) continue;
+                var zCL = getColZAtElev(bi, rz, yC), zCR = getColZAtElev(bi + 1, rz, yC);
+                var nCL = getNode(xCoords[bi], yC, zCL, { levelName: 'Custom H-BR EL ' + fmtNum(yC, 2) + 'm' });
+                var nCR = getNode(xCoords[bi + 1], yC, zCR, { levelName: 'Custom H-BR EL ' + fmtNum(yC, 2) + 'm' });
+                var cMeta = {
+                    kind: 'bracing_horiz_frame',
+                    dir: 'X',
+                    row: zLabels[rz],
+                    levelName: 'Custom H-BR EL ' + fmtNum(yC, 2) + 'm',
+                    tosOffsetMm: 0,
+                    gridInfo: 'CUST-HBR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + ' @' + fmtNum(yC, 2) + 'm',
+                    section: secs.bracingHoriz,
+                    dMm: secs.bracingHoriz.dMm,
+                    bfMm: secs.bracingHoriz.bfMm,
+                    isTruss: false
+                };
+                if (fr.verticalBracing === 'chevron' && isVertBraceActiveAtElev(rz, bi, yC - 1.0, yC)) {
+                    var nCMid = getNode((xCoords[bi] + xCoords[bi + 1]) * 0.5, yC, r((zCL + zCR) * 0.5, 4), { levelName: cMeta.levelName });
+                    addHBraceWithFlangeRule(nCL, nCMid, Object.assign({}, cMeta, { releaseStart: 'MY MZ' }), bi, rz, yC);
+                    addHBraceWithFlangeRule(nCMid, nCR, Object.assign({}, cMeta, { releaseEnd: 'MY MZ' }), bi, rz, yC);
+                } else {
+                    addHBraceWithFlangeRule(nCL, nCR, Object.assign({}, cMeta, { releasePinned: true }), bi, rz, yC);
+                }
+            }
+        });
+
+        // 3D. Stepped Column Triple Horizontal Bracing (300 mm below step level when lower column depth > 700 mm):
+        //     Models 3 longitudinal X-struts per active braced bay:
+        //       1) Bottom column flange (-)  2) Bottom column flange (+)  3) Below inner flange of upper column
+        if (scHasTripleHBr) {
+            var fOffLow = r((scLowDMm / 1000) * 0.5, 4);
+            var fOffUp = r((scUpDMm / 1000) * 0.5, 4);
+            for (var stBi = 0; stBi < xCoords.length - 1; stBi++) {
+                if (!hBraceBaySet[stBi]) continue;
+                for (var stRz = 0; stRz < zCoords.length; stRz++) {
+                    if (!hBraceRowSet[stRz]) continue;
+                    if (!isColStepped(stBi, stRz) && !isColStepped(stBi + 1, stRz)) continue;
+                    if (isColDeleted(stBi, stRz) || isColDeleted(stBi + 1, stRz)) continue;
+                    if (!colCoversElev(stBi, stRz, scTripleElev) || !colCoversElev(stBi + 1, stRz, scTripleElev)) continue;
+
+                    var refIxSt = isColStepped(stBi, stRz) ? stBi : (stBi + 1);
+                    var offZUpSt = getColStepOffZ(refIxSt, stRz);
+                    // Interior direction along Z: +1 for low row (A), -1 for high row (C)
+                    var innerDir = (stRz === 0) ? 1 : ((stRz === zCoords.length - 1) ? -1 : 1);
+                    var offInnerUp = r(offZUpSt + innerDir * fOffUp, 4);
+
+                    var zBaseSt = zCoords[stRz];
+                    var stLvlName = 'Step H-BR EL ' + fmtNum(scTripleElev, 2) + 'm (-300mm)';
+                    var nStL = getNode(xCoords[stBi], scTripleElev, zBaseSt, { levelName: stLvlName });
+                    var nStR = getNode(xCoords[stBi + 1], scTripleElev, zBaseSt, { levelName: stLvlName });
+                    var stBaseMeta = {
+                        kind: 'bracing_horiz_frame',
+                        dir: 'X',
+                        row: zLabels[stRz],
+                        levelName: stLvlName,
+                        tosOffsetMm: -300,
+                        section: secs.bracingHoriz,
+                        dMm: secs.bracingHoriz.dMm,
+                        bfMm: secs.bracingHoriz.bfMm,
+                        isTruss: false,
+                        isDoubleFlange: true,
+                        releasePinned: true
+                    };
+                    var stPlanes = [
+                        { off: -fOffLow, tag: 'BF-', lbl: ' [B-F-]' },
+                        { off:  fOffLow, tag: 'BF+', lbl: ' [B-F+]' }
+                    ];
+                    if (Math.abs(offInnerUp - (-fOffLow)) > 0.005 && Math.abs(offInnerUp - fOffLow) > 0.005) {
+                        stPlanes.push({ off: offInnerUp, tag: 'UIN', lbl: ' [U-IN]' });
+                    }
+                    var stGridBase = 'STEP-HBR ' + zLabels[stRz] + ':' + xLabels[stBi] + '-' + xLabels[stBi + 1] + ' (-300mm)';
+                    stPlanes.forEach(function (sp) {
+                        addMem(nStL, nStR, Object.assign({}, stBaseMeta, {
+                            gridInfo: stGridBase + sp.lbl,
+                            offsetZ: sp.off,
+                            flangeTag: sp.tag
+                        }));
+                    });
+                }
+            }
+        }
+
+        // 4. Vertical Bracings (X-Brace or Chevron) across ALL (Z-Row, X-Bay) combinations
+        //    honoring independent per-cell bracingCellMap, elevation-band vertBraceShifts,
+        //    and auto-splitting cleanly wherever a Custom Horizontal Bracing sits inside the tier!
+        if (fr.verticalBracing && fr.verticalBracing !== 'none' && (braceBays.length > 0 || resolvedVBShifts.length > 0)) {
             var offZ = Math.abs(Number(fr.bracingOffsetZ) || 0);
             for (var vli = 1; vli < activeLevels.length; vli++) {
                 var lb = activeLevels[vli - 1], lt = activeLevels[vli];
@@ -1601,29 +2002,58 @@
                 }
 
                 tiers.forEach(function (tr) {
-                    braceBays.forEach(function (bi) {
-                        for (var ri = 0; ri < activeBraceRows.length; ri++) {
-                            var rz = activeBraceRows[ri];
+                    for (var bi = 0; bi < xCoords.length - 1; bi++) {
+                        for (var rz = 0; rz < zCoords.length; rz++) {
+                            if (!isVertBraceActiveAtElev(rz, bi, tr.y1, tr.y2)) continue;
                             if (!colAllowed(lt, bi, rz) || !colAllowed(lt, bi + 1, rz)) continue;
                             if (!colCoversElev(bi, rz, tr.y1) || !colCoversElev(bi + 1, rz, tr.y1) ||
                                 !colCoversElev(bi, rz, tr.y2) || !colCoversElev(bi + 1, rz, tr.y2)) continue;
-                            var zBL = getColZAtElev(bi, rz, tr.y1), zBR = getColZAtElev(bi + 1, rz, tr.y1);
-                            var zTL = getColZAtElev(bi, rz, tr.y2), zTR = getColZAtElev(bi + 1, rz, tr.y2);
-                            var nBL = getNode(xCoords[bi], tr.y1, zBL);
-                            var nBR = getNode(xCoords[bi + 1], tr.y1, zBR);
-                            var nTL = getNode(xCoords[bi], tr.y2, zTL);
-                            var nTR = getNode(xCoords[bi + 1], tr.y2, zTR);
-                            var tagSuffix = tr.tierTag ? (' ' + tr.tierTag) : '';
-                            if (fr.verticalBracing === 'x_brace') {
-                                addMem(nBL, nTR, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'V-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: -offZ });
-                                addMem(nBR, nTL, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'V-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: offZ });
-                            } else {
-                                var nMid = getNode((xCoords[bi] + xCoords[bi + 1]) * 0.5, tr.y2, r((zTL + zTR) * 0.5, 4));
-                                addMem(nBL, nMid, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'CH-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: -offZ });
-                                addMem(nBR, nMid, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'CH-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: offZ });
+                            // Split tier cleanly at any Custom Horizontal Bracing intersecting this exact (bi, rz)
+                            var chHits = customHBOnBayRow(bi, rz, tr.y1, tr.y2);
+                            var subYs = [tr.y1].concat(chHits).concat([tr.y2]);
+                            for (var syi = 0; syi < subYs.length - 1; syi++) {
+                                var sy1 = subYs[syi], sy2 = subYs[syi + 1];
+                                var zBL = getColZAtElev(bi, rz, sy1), zBR = getColZAtElev(bi + 1, rz, sy1);
+                                var zTL = getColZAtElev(bi, rz, sy2), zTR = getColZAtElev(bi + 1, rz, sy2);
+                                var nBL = getNode(xCoords[bi], sy1, zBL);
+                                var nBR = getNode(xCoords[bi + 1], sy1, zBR);
+                                var nTL = getNode(xCoords[bi], sy2, zTL);
+                                var nTR = getNode(xCoords[bi + 1], sy2, zTR);
+                                var subTag = subYs.length > 2 ? ('S' + (syi + 1)) : '';
+                                var tagParts = [tr.tierTag, subTag].filter(Boolean).join('.');
+                                var tagSuffix = tagParts ? (' ' + tagParts) : '';
+                                var tierMidY = (sy1 + sy2) * 0.5;
+                                var tierColD = (isColStepped(bi, rz) && tierMidY > scStepElev + 1e-4) ? (Number(scUpperSec.dMm) || 0) : (Number(secs.column && secs.column.dMm) || 0);
+                                var useDblFlange = Boolean(fr.doubleFlangeBracing) && tierColD > 700;
+                                var flangeOffZ = useDblFlange ? r((tierColD / 1000) * 0.5, 4) : 0;
+                                var flangePlanes = useDblFlange
+                                    ? [{ off: -flangeOffZ, tag: 'F-', lbl: ' [F-]' }, { off: flangeOffZ, tag: 'F+', lbl: ' [F+]' }]
+                                    : null;
+                                if (fr.verticalBracing === 'x_brace') {
+                                    if (flangePlanes) {
+                                        flangePlanes.forEach(function (fp) {
+                                            addMem(nBL, nTR, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'V-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix + fp.lbl, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: fp.off, flangeTag: fp.tag, isDoubleFlange: true });
+                                            addMem(nBR, nTL, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'V-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix + fp.lbl, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: fp.off, flangeTag: fp.tag, isDoubleFlange: true });
+                                        });
+                                    } else {
+                                        addMem(nBL, nTR, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'V-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: -offZ });
+                                        addMem(nBR, nTL, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'V-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: offZ });
+                                    }
+                                } else {
+                                    var nMid = getNode((xCoords[bi] + xCoords[bi + 1]) * 0.5, sy2, r((zTL + zTR) * 0.5, 4));
+                                    if (flangePlanes) {
+                                        flangePlanes.forEach(function (fp) {
+                                            addMem(nBL, nMid, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'CH-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix + fp.lbl, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: fp.off, flangeTag: fp.tag, isDoubleFlange: true });
+                                            addMem(nBR, nMid, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'CH-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix + fp.lbl, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: fp.off, flangeTag: fp.tag, isDoubleFlange: true });
+                                        });
+                                    } else {
+                                        addMem(nBL, nMid, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'CH-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: -offZ });
+                                        addMem(nBR, nMid, { kind: 'bracing_vert', row: zLabels[rz], levelName: lt.name, gridInfo: 'CH-BR ' + zLabels[rz] + ':' + xLabels[bi] + '-' + xLabels[bi + 1] + tagSuffix, section: secs.bracingVert, dMm: secs.bracingVert.dMm, bfMm: secs.bracingVert.bfMm, isTruss: true, offsetZ: offZ });
+                                    }
+                                }
                             }
                         }
-                    });
+                    }
                 });
             }
         }
@@ -2070,6 +2500,33 @@
             });
         });
 
+        // 6B. Promote ANY horizontal beam whose BOTH endpoints connect directly to a column
+        //     (main column, stepped upper column, or additional column) to a Main Beam!
+        var colNodeSet = Object.create(null);
+        members.forEach(function (m) {
+            if (m.kind === 'column' || m.kind === 'column_upper') {
+                colNodeSet[m.n1] = true;
+                colNodeSet[m.n2] = true;
+            }
+        });
+        members.forEach(function (m) {
+            if (m.kind !== 'secondary_beam' && m.kind !== 'additional_beam') return;
+            if (!colNodeSet[m.n1] || !colNodeSet[m.n2]) return;
+            var a = nodeById[m.n1], b = nodeById[m.n2];
+            if (!a || !b) return;
+            var dx = Math.abs(b.x - a.x), dz = Math.abs(b.z - a.z);
+            if (Math.hypot(dx, dz) < 0.05) return; // skip vertical
+            var bDir = dx >= dz ? 'X' : 'Z';
+            var bSec = (bDir === 'X') ? secs.mainBeamX : secs.mainBeamZ;
+            m.kind = 'main_beam';
+            m.dir = bDir;
+            m.section = bSec;
+            m.dMm = bSec.dMm;
+            m.bfMm = bSec.bfMm;
+            m.releasePinned = false;
+            m.isTruss = false;
+        });
+
         // 7. Custom 4-Node Deck Plates (added from 3D Preview)
         customPlates.forEach(function (cp, idx) {
             if (!cp || !Array.isArray(cp.coords) || cp.coords.length !== 4) return;
@@ -2087,6 +2544,135 @@
                 isRoof: Boolean(cp.isRoof)
             });
         });
+
+        // 7B. Adjust Slab / Deck Plates to Follow Any Sloped Main, Secondary, or Additional Beams
+        //     If a plate corner lies on (or directly above/below within the same level band of) a sloped beam,
+        //     snap that corner node onto the sloped beam's exact interpolated elevation so the slab tilts flush.
+        var slopedBeams = members.filter(function (bm) {
+            if (bm.kind !== 'main_beam' && bm.kind !== 'secondary_beam' && bm.kind !== 'additional_beam') return false;
+            var a = nodeById[bm.n1], b = nodeById[bm.n2];
+            if (!a || !b) return false;
+            if (Math.hypot(b.x - a.x, b.z - a.z) < 0.05) return false; // skip vertical
+            return Math.abs(b.y - a.y) > 0.01;
+        });
+        var slopedPlateCount = 0;
+        if (slopedBeams.length > 0 && plates.length > 0) {
+            plates.forEach(function (pl) {
+                var pNodes = pl.nodes.map(function (nid) { return nodeById[nid]; });
+                if (pNodes.some(function (n) { return !n; })) return;
+                // Compute nearest other active level gap so cross-level plates are never pulled
+                var baseLvY = pNodes.reduce(function (s, n) { return s + n.y; }, 0) / pNodes.length;
+                var maxReachY = 6.0;
+                activeLevels.forEach(function (lvA) {
+                    var gap = Math.abs(lvA.elevation - baseLvY);
+                    if (gap > 0.2 && gap * 0.5 < maxReachY) maxReachY = gap * 0.5;
+                });
+
+                var changed = false;
+                var nextNodeIds = pNodes.map(function (nd) {
+                    var bestY = null;
+                    var bestDistY = Infinity;
+                    for (var si = 0; si < slopedBeams.length; si++) {
+                        var bm = slopedBeams[si];
+                        var a = nodeById[bm.n1], b = nodeById[bm.n2];
+                        var dx = b.x - a.x, dz = b.z - a.z;
+                        var len2 = dx * dx + dz * dz;
+                        if (len2 < 1e-6) continue;
+                        var t = ((nd.x - a.x) * dx + (nd.z - a.z) * dz) / len2;
+                        if (t < -0.005 || t > 1.005) continue;
+                        t = Math.max(0, Math.min(1, t));
+                        var px = a.x + t * dx, pz = a.z + t * dz;
+                        var horizDist = Math.hypot(nd.x - px, nd.z - pz);
+                        if (horizDist > 0.05) continue;
+                        var yBeam = r(a.y + t * (b.y - a.y), 4);
+                        var sameLv = Boolean(bm.levelName && pl.levelName && bm.levelName === pl.levelName);
+                        var sharesEnd = (Math.abs(nd.x - a.x) <= 0.05 && Math.abs(nd.z - a.z) <= 0.05) ||
+                                        (Math.abs(nd.x - b.x) <= 0.05 && Math.abs(nd.z - b.z) <= 0.05);
+                        var dy = Math.abs(yBeam - nd.y);
+                        if (!sameLv && dy > maxReachY) continue;
+                        if (sameLv || sharesEnd || dy <= maxReachY) {
+                            // Prefer exact same-level beam, then smallest vertical distance to original corner
+                            var score = sameLv ? dy : (dy + 100);
+                            if (score < bestDistY) {
+                                bestDistY = score;
+                                bestY = yBeam;
+                            }
+                        }
+                    }
+                    if (bestY !== null && Math.abs(bestY - nd.y) > 0.005) {
+                        changed = true;
+                        var snapped = getNode(nd.x, bestY, nd.z, { levelName: pl.levelName });
+                        return snapped.id;
+                    }
+                    return nd.id;
+                });
+
+                if (changed) {
+                    pl.nodes = nextNodeIds;
+                    // Re-evaluate slope flag based on updated corner elevations
+                    var ys = pl.nodes.map(function (nid) { return nodeById[nid].y; });
+                    pl.isSloped = (Math.max.apply(null, ys) - Math.min.apply(null, ys)) > 0.01;
+                    if (pl.isSloped) slopedPlateCount++;
+                }
+            });
+
+            // Split every sloped/warped 4-node quad plate into TWO planar 3-node TRIANGULAR plates
+            // so STAAD.Pro has zero warped shells and slabs fit cleanly along sloping beams.
+            function slopedBeamOnDiag(nA, nB) {
+                return slopedBeams.some(function (bm) {
+                    var ba = nodeById[bm.n1], bb = nodeById[bm.n2];
+                    var sameOrder = Math.hypot(nA.x - ba.x, nA.z - ba.z) <= 0.06 && Math.hypot(nB.x - bb.x, nB.z - bb.z) <= 0.06;
+                    var revOrder  = Math.hypot(nA.x - bb.x, nA.z - bb.z) <= 0.06 && Math.hypot(nB.x - ba.x, nB.z - ba.z) <= 0.06;
+                    return sameOrder || revOrder;
+                });
+            }
+            var finalPlates = [];
+            plates.forEach(function (pl) {
+                if (!pl.isSloped || pl.nodes.length !== 4) {
+                    finalPlates.push(pl);
+                    return;
+                }
+                var pn = pl.nodes.map(function (nid) { return nodeById[nid]; });
+                // Determine best diagonal: prefer sloped beam on diagonal, then separate single outlier corner cleanly
+                var useDiag02;
+                if (slopedBeamOnDiag(pn[0], pn[2])) useDiag02 = true;
+                else if (slopedBeamOnDiag(pn[1], pn[3])) useDiag02 = false;
+                else {
+                    // Check if exactly 1 corner differs vertically from the other 3
+                    var yVals = pn.map(function (n) { return n.y; });
+                    var outlierIdx = -1;
+                    for (var oi = 0; oi < 4; oi++) {
+                        var others = yVals.filter(function (_, j) { return j !== oi; });
+                        var othSpan = Math.max.apply(null, others) - Math.min.apply(null, others);
+                        if (othSpan <= 0.01 && Math.abs(yVals[oi] - others[0]) > 0.01) { outlierIdx = oi; break; }
+                    }
+                    if (outlierIdx === 0 || outlierIdx === 2) useDiag02 = false;      // split along 1–3
+                    else if (outlierIdx === 1 || outlierIdx === 3) useDiag02 = true;  // split along 0–2
+                    else useDiag02 = (Math.abs(yVals[0] - yVals[2]) <= Math.abs(yVals[1] - yVals[3]));
+                }
+                var triSets = useDiag02
+                    ? [[pl.nodes[0], pl.nodes[1], pl.nodes[2]], [pl.nodes[0], pl.nodes[2], pl.nodes[3]]]
+                    : [[pl.nodes[0], pl.nodes[1], pl.nodes[3]], [pl.nodes[1], pl.nodes[2], pl.nodes[3]]];
+                triSets.forEach(function (tNodes, ti) {
+                    var tgk = pl.geomKey + ':tri' + (ti + 1);
+                    if (removedPlates[tgk]) return;
+                    var tys = tNodes.map(function (nid) { return nodeById[nid].y; });
+                    finalPlates.push({
+                        id: nextP++,
+                        geomKey: tgk,
+                        customPlateId: pl.customPlateId || '',
+                        isCustom: Boolean(pl.isCustom),
+                        nodes: tNodes,
+                        thicknessMm: pl.thicknessMm,
+                        levelName: pl.levelName,
+                        isRoof: pl.isRoof,
+                        isTriangle: true,
+                        isSloped: (Math.max.apply(null, tys) - Math.min.apply(null, tys)) > 0.01
+                    });
+                });
+            });
+            plates = finalPlates;
+        }
 
         // Re-index plates cleanly after members so IDs never collide
         var plateOffset = nextM;
@@ -2182,19 +2768,22 @@
             if (relEndIds.length > 0) out.push(wrapStaadList(relEndIds) + ' END MY MZ');
         }
 
-        var offNegIds = members.filter(function (m) { return m.offsetZ && m.offsetZ < 0; }).map(function (m) { return m.id; });
-        var offPosIds = members.filter(function (m) { return m.offsetZ && m.offsetZ > 0; }).map(function (m) { return m.id; });
-        if (offNegIds.length > 0 || offPosIds.length > 0) {
+        var offByVal = Object.create(null);
+        members.forEach(function (m) {
+            if (m.offsetZ && Math.abs(m.offsetZ) > 1e-4) {
+                var ok = fmtNum(m.offsetZ, 3);
+                if (!offByVal[ok]) offByVal[ok] = [];
+                offByVal[ok].push(m.id);
+            }
+        });
+        var offKeys = Object.keys(offByVal).sort(function (a, b) { return Number(a) - Number(b); });
+        if (offKeys.length > 0) {
             out.push('MEMBER OFFSET');
-            var oz = Math.abs(Number(fr.bracingOffsetZ) || 0.5);
-            if (offNegIds.length > 0) {
-                out.push(wrapStaadList(offNegIds) + ' START 0 0 -' + oz);
-                out.push(wrapStaadList(offNegIds) + ' END 0 0 -' + oz);
-            }
-            if (offPosIds.length > 0) {
-                out.push(wrapStaadList(offPosIds) + ' START 0 0 ' + oz);
-                out.push(wrapStaadList(offPosIds) + ' END 0 0 ' + oz);
-            }
+            offKeys.forEach(function (ozKey) {
+                var idList = wrapStaadList(offByVal[ozKey]);
+                out.push(idList + ' START 0 0 ' + ozKey);
+                out.push(idList + ' END 0 0 ' + ozKey);
+            });
         }
 
         var trussIds = members.filter(function (m) { return m.isTruss; }).map(function (m) { return m.id; });
@@ -2653,6 +3242,7 @@
                 droppedHBraceLevels: droppedHBraceInfo.length,
                 midSplitLevels: midSplitInfo.length,
                 plates: plates.length,
+                slopedPlates: slopedPlateCount,
                 supports: supIds.length,
                 combos: combos.length
             },
@@ -2664,7 +3254,10 @@
             claddingZone: claddingZone,
             supportCmd: effectiveSupportCmd,
             openings: activeOpenings,
-            columnsMeta: colInfoList
+            columnsMeta: colInfoList,
+            addXGrids: resolvedAddX,
+            addZGrids: resolvedAddZ,
+            addColumnsMeta: resolvedAddCols
         };
     };
 

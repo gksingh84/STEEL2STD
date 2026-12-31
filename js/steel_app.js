@@ -13,6 +13,7 @@
         undoStack: [],
         selectedPlanCols: {},
         planColPanelOpen: false,
+        planVBraceMode: false,
         planPickOpening: null
     };
 
@@ -158,62 +159,130 @@
         if (prev && state.model) prev.textContent = 'STAAD: ' + (state.model.supportCmd || fr.supportType);
     }
 
+    function ensureBracingCellMap(m) {
+        var fr = state.project.framing || (state.project.framing = {});
+        if (fr.bracingCellMap && typeof fr.bracingCellMap === 'object') return fr.bracingCellMap;
+        // Migrate legacy bracingBayIndices x bracingZRows into independent per-cell map once
+        var map = {};
+        if (m) {
+            var bays = String(fr.bracingBayIndices || '').split(/[\s,;]+/).map(function (s) { return parseInt(s, 10); }).filter(function (v) { return isFinite(v) && v >= 1 && v < m.xCoords.length; });
+            var rawZ = String(fr.bracingZRows || '').trim();
+            var zNone = rawZ.toUpperCase() === 'NONE';
+            var zAll = !rawZ;
+            var zToks = (!rawZ || zNone) ? [] : rawZ.split(/[\s,;]+/).map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean);
+            if (!zNone) {
+                m.zLabels.forEach(function (lbl) {
+                    var u = String(lbl).trim().toUpperCase();
+                    if (zAll || zToks.indexOf(u) !== -1) {
+                        bays.forEach(function (b) { map[u + ':' + b] = true; });
+                    }
+                });
+            }
+        }
+        fr.bracingCellMap = map;
+        return map;
+    }
+
+    function syncBraceSummaryFromCellMap(m) {
+        var fr = state.project.framing || {};
+        var map = ensureBracingCellMap(m);
+        var bays = {};
+        var rows = {};
+        Object.keys(map).forEach(function (k) {
+            if (!map[k]) return;
+            var idx = k.lastIndexOf(':');
+            if (idx === -1) return;
+            var rKey = k.slice(0, idx);
+            var bNum = parseInt(k.slice(idx + 1), 10);
+            if (isFinite(bNum) && bNum >= 1 && bNum < m.xCoords.length) {
+                bays[bNum] = true;
+                rows[rKey] = true;
+            }
+        });
+        var bayList = Object.keys(bays).map(Number).sort(function (a, b) { return a - b; });
+        fr.bracingBayIndices = bayList.join(', ');
+        var rowList = m.zLabels.filter(function (lbl) { return rows[String(lbl).trim().toUpperCase()]; });
+        fr.bracingZRows = rowList.length === 0 ? 'NONE' : (rowList.length === m.zLabels.length ? '' : rowList.join(', '));
+        if ($('fr-br-bays')) $('fr-br-bays').value = fr.bracingBayIndices;
+    }
+
     function renderBraceGridPicker() {
         var box = $('fr-brace-grid-picker');
         if (!box || !state.model) return;
         var m = state.model;
         var fr = state.project.framing || {};
-        var selBays = String(fr.bracingBayIndices || '').split(/[\s,;]+/).map(function (s) { return parseInt(s, 10); }).filter(function (v) { return isFinite(v); });
-        var rawZStr = String(fr.bracingZRows || '').trim();
-        var zNoneSelected = (rawZStr.toUpperCase() === 'NONE');
-        var rawZ = (!rawZStr || zNoneSelected) ? [] : rawZStr.split(/[\s,;]+/).map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean);
-        var allZSelected = (!rawZStr);
-
+        var cellMap = ensureBracingCellMap(m);
         var activeVRowMap = Object.create(null);
-        var xHtml = [];
-        for (var bi = 0; bi < m.xCoords.length - 1; bi++) {
-            var bayNum = bi + 1;
-            var checked = selBays.indexOf(bayNum) !== -1;
-            xHtml.push('<label class="tag ' + (checked ? 'tag-blue' : 'tag-slate') + '" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">' +
-                '<input type="checkbox" class="chk-br-xbay" value="' + bayNum + '"' + (checked ? ' checked' : '') + ' style="width:12px;height:12px;margin:0;cursor:pointer;">' +
-                '<span>' + esc(m.xLabels[bi]) + '–' + esc(m.xLabels[bi + 1]) + '</span></label>');
+        var totalCells = 0;
+
+        // Build independent Z-Row × X-Bay matrix
+        var nBays = Math.max(0, m.xCoords.length - 1);
+        var thCells = '';
+        for (var hb = 0; hb < nBays; hb++) {
+            thCells += '<th style="text-align:center;font-size:10.5px;padding:3px 4px;white-space:nowrap;">' + esc(m.xLabels[hb]) + '–' + esc(m.xLabels[hb + 1]) + '<br><span style="font-weight:400;color:#64748b;">B' + (hb + 1) + '</span></th>';
         }
-        var zHtml = m.zLabels.map(function (lbl) {
+        var rowHtml = m.zLabels.map(function (lbl) {
             var keyU = String(lbl).trim().toUpperCase();
-            var checked = !zNoneSelected && (allZSelected || rawZ.indexOf(keyU) !== -1);
-            if (checked) activeVRowMap[keyU] = true;
-            return '<label class="tag ' + (checked ? 'tag-green' : 'tag-slate') + '" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">' +
-                '<input type="checkbox" class="chk-br-zrow" value="' + esc(lbl) + '"' + (checked ? ' checked' : '') + ' style="width:12px;height:12px;margin:0;cursor:pointer;">' +
-                '<span>Row ' + esc(lbl) + '</span></label>';
+            var cells = '';
+            var rowCnt = 0;
+            for (var bi = 0; bi < nBays; bi++) {
+                var bNum = bi + 1;
+                var cKey = keyU + ':' + bNum;
+                var chk = Boolean(cellMap[cKey]);
+                if (chk) { rowCnt++; totalCells++; activeVRowMap[keyU] = true; }
+                cells += '<td style="text-align:center;padding:3px;background:' + (chk ? '#f3e8ff' : '') + ';">' +
+                    '<input type="checkbox" class="chk-br-cell" data-ckey="' + esc(cKey) + '"' + (chk ? ' checked' : '') + ' style="width:13px;height:13px;margin:0;cursor:pointer;" title="Row ' + esc(lbl) + ' · Bay ' + bNum + ' (' + esc(m.xLabels[bi]) + '–' + esc(m.xLabels[bi + 1]) + ')">' +
+                '</td>';
+            }
+            return '<tr>' +
+                '<td style="white-space:nowrap;padding:3px 6px;"><strong style="color:' + (rowCnt ? '#6d28d9' : '#475569') + ';">Row ' + esc(lbl) + '</strong>' +
+                    ' <button type="button" class="btn btn-sm btn-br-row-all" data-zrow="' + esc(keyU) + '" style="padding:0 4px;font-size:9.5px;" title="Brace all bays on Row ' + esc(lbl) + '">All</button>' +
+                    ' <button type="button" class="btn btn-sm btn-br-row-clr" data-zrow="' + esc(keyU) + '" style="padding:0 4px;font-size:9.5px;" title="Clear all bays on Row ' + esc(lbl) + '">Clr</button>' +
+                '</td>' + cells + '</tr>';
         }).join('');
 
         box.innerHTML =
-            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">' +
-                '<strong>Vertical Bracing X-Grid Bays:</strong>' + xHtml.join('') +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:5px;">' +
+                '<strong>Vertical Bracing Locations (Independent per Grid Row × Bay) — <span style="color:#6d28d9;">' + totalCells + ' bay(s)</span></strong>' +
+                '<button type="button" class="btn btn-sm" id="btn-br-clear-all" style="padding:1px 8px;font-size:11px;">Clear All</button>' +
             '</div>' +
-            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-                '<strong>Vertical Bracing Z-Grid Rows:</strong>' + zHtml +
+            '<div style="overflow-x:auto;">' +
+                '<table class="data-table" style="background:#fff;font-size:11px;margin:0;">' +
+                    '<thead><tr><th style="width:120px;">Z-Row</th>' + thCells + '</tr></thead>' +
+                    '<tbody>' + rowHtml + '</tbody>' +
+                '</table>' +
             '</div>';
 
-        box.querySelectorAll('.chk-br-xbay').forEach(function (chk) {
+        box.querySelectorAll('.chk-br-cell').forEach(function (chk) {
             chk.onchange = function () {
-                var picked = [];
-                box.querySelectorAll('.chk-br-xbay:checked').forEach(function (c) { picked.push(c.value); });
-                state.project.framing.bracingBayIndices = picked.join(', ');
-                $('fr-br-bays').value = state.project.framing.bracingBayIndices;
+                var ck = chk.getAttribute('data-ckey');
+                if (chk.checked) cellMap[ck] = true;
+                else delete cellMap[ck];
+                syncBraceSummaryFromCellMap(m);
                 rebuild(true);
             };
         });
-        box.querySelectorAll('.chk-br-zrow').forEach(function (chk) {
-            chk.onchange = function () {
-                var picked = [];
-                box.querySelectorAll('.chk-br-zrow:checked').forEach(function (c) { picked.push(c.value); });
-                if (picked.length === 0) state.project.framing.bracingZRows = 'NONE';
-                else if (picked.length === m.zLabels.length) state.project.framing.bracingZRows = '';
-                else state.project.framing.bracingZRows = picked.join(', ');
+        box.querySelectorAll('.btn-br-row-all').forEach(function (btn) {
+            btn.onclick = function () {
+                var zu = btn.getAttribute('data-zrow');
+                for (var bi = 1; bi <= nBays; bi++) cellMap[zu + ':' + bi] = true;
+                syncBraceSummaryFromCellMap(m);
                 rebuild(true);
             };
         });
+        box.querySelectorAll('.btn-br-row-clr').forEach(function (btn) {
+            btn.onclick = function () {
+                var zu = btn.getAttribute('data-zrow');
+                for (var bi = 1; bi <= nBays; bi++) delete cellMap[zu + ':' + bi];
+                syncBraceSummaryFromCellMap(m);
+                rebuild(true);
+            };
+        });
+        if ($('btn-br-clear-all')) $('btn-br-clear-all').onclick = function () {
+            state.project.framing.bracingCellMap = {};
+            syncBraceSummaryFromCellMap(m);
+            rebuild(true);
+        };
 
         // Matching Horizontal Bracing Grid Picker Card (longitudinal X only — no transverse Z struts;
         // Z-rows automatically follow Vertical Bracing Z-rows and cannot be enabled if V-bracing is OFF)
@@ -294,13 +363,251 @@
         };
     }
 
-    function rebuild(refresh3D) {
+    function ensureAddGrids() {
+        if (!state.project.geometry) state.project.geometry = {};
+        if (!Array.isArray(state.project.geometry.addXGrids)) state.project.geometry.addXGrids = [];
+        if (!Array.isArray(state.project.geometry.addZGrids)) state.project.geometry.addZGrids = [];
+        if (!Array.isArray(state.project.additionalColumns)) state.project.additionalColumns = [];
+        return {
+            addX: state.project.geometry.addXGrids,
+            addZ: state.project.geometry.addZGrids,
+            cols: state.project.additionalColumns
+        };
+    }
+
+    function renderAddGridsUI() {
+        var badge = $('add-grid-badge');
+        var xTbl = $('add-xgrids-table');
+        var zTbl = $('add-zgrids-table');
+        var cTbl = $('add-cols-table');
+        if (!xTbl || !zTbl || !cTbl) return;
+        var g = ensureAddGrids();
+        var m = state.model;
+        if (badge) {
+            var activeX = g.addX.filter(function (x) { return x && x.enabled !== false; }).length;
+            var activeZ = g.addZ.filter(function (z) { return z && z.enabled !== false; }).length;
+            var activeC = (m && m.addColumnsMeta) ? m.addColumnsMeta.length : g.cols.filter(function (c) { return c && c.enabled !== false; }).length;
+            badge.textContent = activeX + ' X · ' + activeZ + ' Z · ' + activeC + ' Cols';
+            badge.className = 'tag ' + ((activeX || activeZ || activeC) ? 'tag-green' : 'tag-slate');
+        }
+
+        function renderAxisTable(tbl, emptyEl, list, axis) {
+            var tb = tbl.querySelector('tbody');
+            if (!tb) return;
+            if (emptyEl) emptyEl.style.display = list.length ? 'none' : 'block';
+            tb.innerHTML = list.map(function (item, idx) {
+                return '<tr data-idx="' + idx + '">' +
+                    '<td style="text-align:center;"><input type="checkbox" class="ag-en"' + (item.enabled !== false ? ' checked' : '') + '></td>' +
+                    '<td><input type="text" class="ag-lbl" value="' + esc(item.label || '') + '" style="width:100%;min-width:60px;"></td>' +
+                    '<td><input type="number" step="any" placeholder="e.g. 50.50" class="ag-coord" value="' + esc(item.coordM !== undefined ? item.coordM : 0) + '" style="width:100%;"></td>' +
+                    '<td style="text-align:center;"><button type="button" class="btn btn-sm btn-danger ag-del" style="padding:1px 6px;">×</button></td>' +
+                '</tr>';
+            }).join('');
+            tb.querySelectorAll('tr').forEach(function (tr) {
+                var i = parseInt(tr.getAttribute('data-idx'), 10);
+                var it = list[i];
+                if (!it) return;
+                tr.querySelector('.ag-en').onchange = function (e) { it.enabled = e.target.checked; rebuild(true); };
+                var lblInp = tr.querySelector('.ag-lbl');
+                lblInp.oninput = function (e) { it.label = e.target.value; rebuild(true, true); };
+                lblInp.onchange = function (e) { it.label = e.target.value; rebuild(true); };
+                var coordInp = tr.querySelector('.ag-coord');
+                coordInp.oninput = function (e) {
+                    var raw = String(e.target.value).trim();
+                    if (raw === '' || raw === '-' || raw === '.' || raw === '-.') return;
+                    var num = Number(raw);
+                    if (isFinite(num)) { it.coordM = num; rebuild(true, true); }
+                };
+                coordInp.onchange = function (e) {
+                    var num = Number(e.target.value);
+                    it.coordM = isFinite(num) ? num : 0;
+                    rebuild(true);
+                };
+                tr.querySelector('.ag-del').onclick = function () {
+                    var delId = it.id;
+                    list.splice(i, 1);
+                    // Remove additional columns referencing the deleted grid line
+                    if (axis === 'X') state.project.additionalColumns = g.cols.filter(function (c) { return c.xRef !== delId; });
+                    else state.project.additionalColumns = g.cols.filter(function (c) { return c.zRef !== delId; });
+                    rebuild(true);
+                };
+            });
+        }
+        renderAxisTable(xTbl, $('add-xgrids-empty'), g.addX, 'X');
+        renderAxisTable(zTbl, $('add-zgrids-empty'), g.addZ, 'Z');
+
+        var cBody = cTbl.querySelector('tbody');
+        var cEmpty = $('add-cols-empty');
+        if (cEmpty) cEmpty.style.display = g.cols.length ? 'none' : 'block';
+        if (!cBody) return;
+        var mainXOpts = m ? m.xLabels.map(function (lbl, i) { return { ref: 'main:' + i, text: lbl + ' (Main · ' + m.xCoords[i] + 'm)' }; }) : [];
+        var addXOpts = g.addX.filter(function (x) { return x && x.enabled !== false; }).map(function (x) { return { ref: x.id, text: (x.label || x.id) + ' (Add · ' + (x.coordM || 0) + 'm)' }; });
+        var allXOpts = addXOpts.concat(mainXOpts);
+
+        var mainZOpts = m ? m.zLabels.map(function (lbl, i) { return { ref: 'main:' + i, text: lbl + ' (Main · ' + m.zCoords[i] + 'm)' }; }) : [];
+        var addZOpts = g.addZ.filter(function (z) { return z && z.enabled !== false; }).map(function (z) { return { ref: z.id, text: (z.label || z.id) + ' (Add · ' + (z.coordM || 0) + 'm)' }; });
+        var allZOpts = addZOpts.concat(mainZOpts);
+
+        var defBase = (m && m.activeLevels && m.activeLevels.length) ? m.activeLevels[0].elevation : 0;
+        var defTop = (m && m.activeLevels && m.activeLevels.length) ? m.activeLevels[m.activeLevels.length - 1].elevation : 10;
+
+        cBody.innerHTML = g.cols.map(function (col, idx) {
+            var xSel = allXOpts.map(function (o) { return '<option value="' + esc(o.ref) + '"' + (col.xRef === o.ref ? ' selected' : '') + '>' + esc(o.text) + '</option>'; }).join('');
+            var zSel = allZOpts.map(function (o) { return '<option value="' + esc(o.ref) + '"' + (col.zRef === o.ref ? ' selected' : '') + '>' + esc(o.text) + '</option>'; }).join('');
+            return '<tr data-idx="' + idx + '">' +
+                '<td style="text-align:center;"><input type="checkbox" class="ac-en"' + (col.enabled !== false ? ' checked' : '') + '></td>' +
+                '<td><select class="ac-xref" style="width:100%;min-width:125px;">' + xSel + '</select></td>' +
+                '<td><select class="ac-zref" style="width:100%;min-width:125px;">' + zSel + '</select></td>' +
+                '<td><input type="number" step="any" class="ac-base" placeholder="' + defBase + '" value="' + (col.baseElev !== '' && col.baseElev !== undefined && col.baseElev !== null ? esc(col.baseElev) : '') + '" style="width:100%;"></td>' +
+                '<td><input type="number" step="any" class="ac-top" placeholder="' + defTop + '" value="' + (col.topElev !== '' && col.topElev !== undefined && col.topElev !== null ? esc(col.topElev) : '') + '" style="width:100%;"></td>' +
+                '<td style="text-align:center;"><input type="checkbox" class="ac-tie"' + (col.connectBeams ? ' checked' : '') + ' title="Connect column to enclosing main beams at every level it reaches"></td>' +
+                '<td style="text-align:center;"><button type="button" class="btn btn-sm btn-danger ac-del" style="padding:1px 6px;">×</button></td>' +
+            '</tr>';
+        }).join('');
+
+        cBody.querySelectorAll('tr').forEach(function (tr) {
+            var i = parseInt(tr.getAttribute('data-idx'), 10);
+            var col = g.cols[i];
+            if (!col) return;
+            tr.querySelector('.ac-en').onchange = function (e) { col.enabled = e.target.checked; rebuild(true); };
+            tr.querySelector('.ac-xref').onchange = function (e) { col.xRef = e.target.value; rebuild(true); };
+            tr.querySelector('.ac-zref').onchange = function (e) { col.zRef = e.target.value; rebuild(true); };
+            tr.querySelector('.ac-base').oninput = function (e) {
+                var raw = String(e.target.value).trim();
+                if (raw === '' || raw === '-' || raw === '.' || raw === '-.') return;
+                var num = Number(raw);
+                if (isFinite(num)) { col.baseElev = num; rebuild(true, true); }
+            };
+            tr.querySelector('.ac-base').onchange = function (e) { col.baseElev = e.target.value === '' ? '' : (isFinite(Number(e.target.value)) ? Number(e.target.value) : ''); rebuild(true); };
+            tr.querySelector('.ac-top').oninput = function (e) {
+                var raw = String(e.target.value).trim();
+                if (raw === '' || raw === '-' || raw === '.' || raw === '-.') return;
+                var num = Number(raw);
+                if (isFinite(num)) { col.topElev = num; rebuild(true, true); }
+            };
+            tr.querySelector('.ac-top').onchange = function (e) { col.topElev = e.target.value === '' ? '' : (isFinite(Number(e.target.value)) ? Number(e.target.value) : ''); rebuild(true); };
+            tr.querySelector('.ac-tie').onchange = function (e) { col.connectBeams = e.target.checked; rebuild(true); };
+            tr.querySelector('.ac-del').onclick = function () { g.cols.splice(i, 1); rebuild(true); };
+        });
+    }
+
+    function renderCustomBraceTables() {
+        var m = state.model;
+        if (!m) return;
+        var fr = state.project.framing || (state.project.framing = {});
+        if (!Array.isArray(fr.customHBraces)) fr.customHBraces = [];
+        if (!Array.isArray(fr.vertBraceShifts)) fr.vertBraceShifts = [];
+
+        // 1. Custom Horizontal Bracings table
+        var chTbl = $('cust-hbr-table');
+        var chEmpty = $('cust-hbr-empty');
+        if (chTbl) {
+            var chBody = chTbl.querySelector('tbody');
+            if (chEmpty) chEmpty.style.display = fr.customHBraces.length ? 'none' : 'block';
+            var zOpts = m.zLabels.map(function (l) { return '<option value="' + esc(l) + '">' + esc(l) + '</option>'; }).join('');
+            var xOpts = m.xLabels.map(function (l) { return '<option value="' + esc(l) + '">' + esc(l) + '</option>'; }).join('');
+            chBody.innerHTML = fr.customHBraces.map(function (ch, idx) {
+                return '<tr data-idx="' + idx + '">' +
+                    '<td style="text-align:center;"><input type="checkbox" class="chb-en"' + (ch.enabled !== false ? ' checked' : '') + '></td>' +
+                    '<td><select class="chb-z">' + zOpts + '</select></td>' +
+                    '<td><select class="chb-x1">' + xOpts + '</select></td>' +
+                    '<td><select class="chb-x2">' + xOpts + '</select></td>' +
+                    '<td><input type="number" step="any" class="chb-el" value="' + esc(ch.elevM !== undefined ? ch.elevM : 9) + '" style="width:100%;"></td>' +
+                    '<td style="text-align:center;"><button type="button" class="btn btn-sm btn-danger chb-del" style="padding:1px 6px;">×</button></td>' +
+                '</tr>';
+            }).join('');
+            chBody.querySelectorAll('tr').forEach(function (tr) {
+                var i = parseInt(tr.getAttribute('data-idx'), 10);
+                var ch = fr.customHBraces[i];
+                if (!ch) return;
+                tr.querySelector('.chb-z').value = ch.zRow || m.zLabels[0] || '';
+                tr.querySelector('.chb-x1').value = ch.xFrom || m.xLabels[0] || '';
+                tr.querySelector('.chb-x2').value = ch.xTo || m.xLabels[Math.min(1, m.xLabels.length - 1)] || '';
+                tr.querySelector('.chb-en').onchange = function (e) { ch.enabled = e.target.checked; rebuild(true); };
+                tr.querySelector('.chb-z').onchange = function (e) { ch.zRow = e.target.value; rebuild(true); };
+                tr.querySelector('.chb-x1').onchange = function (e) { ch.xFrom = e.target.value; rebuild(true); };
+                tr.querySelector('.chb-x2').onchange = function (e) { ch.xTo = e.target.value; rebuild(true); };
+                var elInp = tr.querySelector('.chb-el');
+                elInp.oninput = function (e) {
+                    var raw = String(e.target.value).trim();
+                    if (raw === '' || raw === '-' || raw === '.' || raw === '-.') return;
+                    var num = Number(raw);
+                    if (isFinite(num)) { ch.elevM = num; rebuild(true, true); }
+                };
+                elInp.onchange = function (e) { ch.elevM = Number(e.target.value) || 0; rebuild(true); };
+                tr.querySelector('.chb-del').onclick = function () { fr.customHBraces.splice(i, 1); rebuild(true); };
+            });
+        }
+
+        // 2. Vertical Bracing Shift / Override table
+        var vsTbl = $('vbr-shift-table');
+        var vsEmpty = $('vbr-shift-empty');
+        if (vsTbl) {
+            var vsBody = vsTbl.querySelector('tbody');
+            if (vsEmpty) vsEmpty.style.display = fr.vertBraceShifts.length ? 'none' : 'block';
+            var zOptsV = m.zLabels.map(function (l) { return '<option value="' + esc(l) + '">' + esc(l) + '</option>'; }).join('');
+            var bayOpts = [];
+            for (var bi = 0; bi < m.xCoords.length - 1; bi++) {
+                bayOpts.push('<option value="' + (bi + 1) + '">B' + (bi + 1) + ' (' + esc(m.xLabels[bi]) + '–' + esc(m.xLabels[bi + 1]) + ')</option>');
+            }
+            var bayOptsHtml = bayOpts.join('');
+            vsBody.innerHTML = fr.vertBraceShifts.map(function (sh, idx) {
+                return '<tr data-idx="' + idx + '">' +
+                    '<td style="text-align:center;"><input type="checkbox" class="vbs-en"' + (sh.enabled !== false ? ' checked' : '') + '></td>' +
+                    '<td><select class="vbs-mode"><option value="shift">Shift (Move)</option><option value="add">Add Only</option><option value="off">Turn Off</option></select></td>' +
+                    '<td><select class="vbs-z">' + zOptsV + '</select></td>' +
+                    '<td><select class="vbs-fb">' + bayOptsHtml + '</select></td>' +
+                    '<td><select class="vbs-tb">' + bayOptsHtml + '</select></td>' +
+                    '<td><input type="number" step="any" class="vbs-emin" value="' + esc(sh.elevMin !== undefined ? sh.elevMin : 0) + '" style="width:100%;"></td>' +
+                    '<td><input type="number" step="any" class="vbs-emax" value="' + esc(sh.elevMax !== undefined ? sh.elevMax : 10) + '" style="width:100%;"></td>' +
+                    '<td style="text-align:center;"><button type="button" class="btn btn-sm btn-danger vbs-del" style="padding:1px 6px;">×</button></td>' +
+                '</tr>';
+            }).join('');
+            vsBody.querySelectorAll('tr').forEach(function (tr) {
+                var i = parseInt(tr.getAttribute('data-idx'), 10);
+                var sh = fr.vertBraceShifts[i];
+                if (!sh) return;
+                tr.querySelector('.vbs-mode').value = sh.mode || 'shift';
+                tr.querySelector('.vbs-z').value = sh.zRow || m.zLabels[0] || '';
+                tr.querySelector('.vbs-fb').value = String(sh.fromBay || 1);
+                tr.querySelector('.vbs-tb').value = String(sh.toBay || Math.min(2, m.xCoords.length - 1));
+                tr.querySelector('.vbs-fb').disabled = (sh.mode === 'add');
+                tr.querySelector('.vbs-tb').disabled = (sh.mode === 'off');
+                tr.querySelector('.vbs-en').onchange = function (e) { sh.enabled = e.target.checked; rebuild(true); };
+                tr.querySelector('.vbs-mode').onchange = function (e) { sh.mode = e.target.value; rebuild(true); };
+                tr.querySelector('.vbs-z').onchange = function (e) { sh.zRow = e.target.value; rebuild(true); };
+                tr.querySelector('.vbs-fb').onchange = function (e) { sh.fromBay = parseInt(e.target.value, 10) || 1; rebuild(true); };
+                tr.querySelector('.vbs-tb').onchange = function (e) { sh.toBay = parseInt(e.target.value, 10) || 1; rebuild(true); };
+                var eMinInp = tr.querySelector('.vbs-emin');
+                eMinInp.oninput = function (e) {
+                    var raw = String(e.target.value).trim();
+                    if (raw === '' || raw === '-' || raw === '.' || raw === '-.') return;
+                    var num = Number(raw);
+                    if (isFinite(num)) { sh.elevMin = num; rebuild(true, true); }
+                };
+                eMinInp.onchange = function (e) { sh.elevMin = Number(e.target.value) || 0; rebuild(true); };
+                var eMaxInp = tr.querySelector('.vbs-emax');
+                eMaxInp.oninput = function (e) {
+                    var raw = String(e.target.value).trim();
+                    if (raw === '' || raw === '-' || raw === '.' || raw === '-.') return;
+                    var num = Number(raw);
+                    if (isFinite(num)) { sh.elevMax = num; rebuild(true, true); }
+                };
+                eMaxInp.onchange = function (e) { sh.elevMax = Number(e.target.value) || 0; rebuild(true); };
+                tr.querySelector('.vbs-del').onclick = function () { fr.vertBraceShifts.splice(i, 1); rebuild(true); };
+            });
+        }
+    }
+
+    function rebuild(refresh3D, skipAddGridTable) {
         state.model = SteelModelGen.build(state.project);
         persist();
         renderKPIs();
         renderSchematics();
+        if (!skipAddGridTable) renderAddGridsUI();
         renderOpeningsTable();
         renderBraceGridPicker();
+        if (!skipAddGridTable) renderCustomBraceTables();
         renderSupportCustomUI();
         renderHBraceSummary();
         renderTrussUI();
@@ -966,6 +1273,7 @@
         $('fr-br-type').value = fr.verticalBracing;
         $('fr-br-bays').value = fr.bracingBayIndices;
         $('fr-br-offz').value = fr.bracingOffsetZ;
+        if ($('fr-br-dbl-flange')) $('fr-br-dbl-flange').value = String(Boolean(fr.doubleFlangeBracing));
         $('fr-mf-h-brace').value = String(fr.mainFrameHorizBracing !== undefined ? Boolean(fr.mainFrameHorizBracing) : true);
         $('fr-br-angle-max').value = String(fr.braceAngleMaxDeg !== undefined ? fr.braceAngleMaxDeg : 60);
         $('fr-h-brace').value = String(Boolean(fr.horizontalPlanBracing));
@@ -1001,6 +1309,8 @@
         renderSteppedColUI();
 
         renderLevelsTable();
+        renderAddGridsUI();
+        renderCustomBraceTables();
         renderOpeningsTable();
         renderSectionAssignTable();
         renderRolledCatalog();
@@ -1017,7 +1327,7 @@
         var xl = m.xLabels || [], zl = m.zLabels || [];
         var parts = ['<div style="margin-bottom:4px;"><strong>Active X Grids:</strong> ' + esc(xl.join(', ')) + ' &nbsp;|&nbsp; <strong>Active Z Grids:</strong> ' + esc(zl.join(', ')) + '</div>'];
         if (!fr.deckPlateEnabled) {
-            parts.push('<div style="color:#b91c1c;font-weight:600;">⚠ Deck Plate generation is turned OFF in Tab 4 (Framing &amp; Bracing).</div>');
+            parts.push('<div style="color:#b91c1c;font-weight:600;">⚠ Deck Plate generation is turned OFF in Tab 3 (Framing &amp; Bracing).</div>');
         }
         var badges = [];
         (m.activeLevels || []).forEach(function (lv) {
@@ -1032,12 +1342,28 @@
                 return;
             }
             var rngTxt = (rx.valid ? (xl[rx.min] + '–' + xl[rx.max]) : 'INVALID X') + ' / ' + (rz.valid ? (zl[rz.min] + '–' + zl[rz.max]) : 'INVALID Z');
+            var lvOps = (m.openings || []).filter(function (op) {
+                var opLv = String(op.levelId || '').trim();
+                if (!opLv) {
+                    var ff = (m.activeLevels || []).find(function (l) { return l.category === 'floor'; }) || m.activeLevels[1];
+                    return Boolean(ff && ff.id && lv.id === ff.id);
+                }
+                if (opLv === 'all' || opLv === 'all_floors_roofs') return lv.category === 'floor' || lv.category === 'roof';
+                if (opLv === 'all_floors') return lv.category === 'floor';
+                if (opLv === 'all_roofs') return lv.category === 'roof';
+                return Boolean(lv.id && opLv === lv.id);
+            });
+            var remMemMap = (state.project.overrides && state.project.overrides.removedMembers) || {};
+            var lvElevStr = ',' + (Math.round(Number(lv.elevation) * 1000) / 1000).toFixed(3) + ',';
+            var remOnLv = Object.keys(remMemMap).filter(function (k) { return remMemMap[k] && k.indexOf('main_beam:') === 0 && k.indexOf(lvElevStr) !== -1; }).length;
             var warn = (!rx.valid || !rz.valid || (lv.hasDeck && Number(lv.deckThkMm) > 0 && plCnt === 0));
             var why = '';
             if (!rx.valid) why = ' (bad X: ' + rx.badTokens.join(', ') + ')';
             else if (!rz.valid) why = ' (bad Z: ' + rz.badTokens.join(', ') + ')';
             else if (lv.hasDeck && plCnt === 0 && !lv.hasBeams) why = ' (check Beams?)';
             else if (lv.hasDeck && plCnt === 0 && Number(lv.deckThkMm) > 0) why = ' (0 plates!)';
+            if (lvOps.length > 0) why += ' · ' + lvOps.length + ' opening(s): ' + lvOps.map(function (o) { return o.label; }).join(', ');
+            if (remOnLv > 0) why += ' · ' + remOnLv + ' deleted in 3D';
             badges.push('<span class="tag ' + (warn ? 'tag-amber' : 'tag-blue') + '" style="margin-right:6px;margin-top:3px;">' + esc(lv.name) + ': ' + plCnt + ' plates, ' + bmCnt + ' main beams [' + esc(rngTxt) + ']' + esc(why) + '</span>');
         });
         if (badges.length) parts.push('<div style="display:flex;flex-wrap:wrap;align-items:center;">' + badges.join('') + '</div>');
@@ -1089,7 +1415,22 @@
                 var lv = state.project.levels[idx];
                 if (k === 'roofType') { lv.roofType = el.getAttribute('data-v'); renderLevelsTable(); }
                 else if (k === 'enabled' || k === 'hasBeams' || k === 'hasDeck') lv[k] = el.checked;
-                else if (k === 'elevation' || k === 'deckThkMm') lv[k] = Number(el.value) || 0;
+                else if (k === 'elevation') {
+                    var newElev = Number(el.value);
+                    if (!isFinite(newElev)) newElev = 0;
+                    lv.elevation = newElev;
+                    var curName = String(lv.name || '');
+                    var elRe = /(\bEL\s*)([+-]?\d+(?:\.(\d+))?)/i;
+                    var em = curName.match(elRe);
+                    if (em) {
+                        var dec = em[3] ? Math.min(3, Math.max(2, em[3].length)) : 2;
+                        var signStr = newElev >= 0 ? '+' : '';
+                        lv.name = curName.replace(elRe, em[1] + signStr + newElev.toFixed(dec));
+                        var nameInp = tb.querySelector('input[data-k="name"][data-i="' + idx + '"]');
+                        if (nameInp) nameInp.value = lv.name;
+                    }
+                }
+                else if (k === 'deckThkMm') lv.deckThkMm = Number(el.value) || 0;
                 else if (k === 'category') { lv.category = el.value; if (lv.category === 'roof' && !lv.roofType) lv.roofType = 'main'; renderLevelsTable(); }
                 else lv[k] = el.value;
                 rebuild();
@@ -1141,26 +1482,29 @@
         if (!pick || !state.model) return;
         var m = state.model;
         var cs = Array.isArray(pick.corners) ? pick.corners : [];
-        var minIx = Math.min.apply(null, cs.map(function (c) { return c.ix; }));
-        var maxIx = Math.max.apply(null, cs.map(function (c) { return c.ix; }));
-        var minIz = Math.min.apply(null, cs.map(function (c) { return c.iz; }));
-        var maxIz = Math.max.apply(null, cs.map(function (c) { return c.iz; }));
+        if (!cs.length) { toast('Pick grid or additional column intersections first.'); return; }
+        var x1 = Math.min.apply(null, cs.map(function (c) { return c.x; }));
+        var x2 = Math.max.apply(null, cs.map(function (c) { return c.x; }));
+        var z1 = Math.min.apply(null, cs.map(function (c) { return c.z; }));
+        var z2 = Math.max.apply(null, cs.map(function (c) { return c.z; }));
         var isPoly = (pick.shapeMode === 'poly');
         if (isPoly) {
-            if (cs.length < 3) { toast('Pick at least 3 grid intersections to finish the shape.'); return; }
+            if (cs.length < 3) { toast('Pick at least 3 points to finish the shape.'); return; }
             var area = 0;
             for (var i = 0; i < cs.length; i++) {
                 var a = cs[i], b = cs[(i + 1) % cs.length];
                 area += (a.x * b.z - b.x * a.z);
             }
             if (Math.abs(area) * 0.5 < 0.01) { toast('Points are collinear — pick at least one point off the line to form a shape.'); return; }
-        } else if (minIx === maxIx || minIz === maxIz) {
+        } else if (x2 - x1 < 0.02 || z2 - z1 < 0.02) {
             toast('Pick points spanning both X and Z directions.');
             return;
         }
-        var x1 = m.xCoords[minIx], x2 = m.xCoords[maxIx];
-        var z1 = m.zCoords[minIz], z2 = m.zCoords[maxIz];
-        var spanTag = m.xLabels[minIx] + '–' + m.xLabels[maxIx] + ' / ' + m.zLabels[minIz] + '–' + m.zLabels[maxIz];
+        var minXPt = cs.find(function (c) { return Math.abs(c.x - x1) < 1e-4; }) || cs[0];
+        var maxXPt = cs.find(function (c) { return Math.abs(c.x - x2) < 1e-4; }) || cs[cs.length - 1];
+        var minZPt = cs.find(function (c) { return Math.abs(c.z - z1) < 1e-4; }) || cs[0];
+        var maxZPt = cs.find(function (c) { return Math.abs(c.z - z2) < 1e-4; }) || cs[cs.length - 1];
+        var spanTag = minXPt.xLabel + '–' + maxXPt.xLabel + ' / ' + minZPt.zLabel + '–' + maxZPt.zLabel;
         var polyPts = isPoly ? cs.map(function (c) { return { x: c.x, z: c.z, label: c.xLabel + '–' + c.zLabel }; }) : null;
         if (!Array.isArray(state.project.openings)) state.project.openings = [];
         var tgt = pick.targetIdx;
@@ -1279,7 +1623,7 @@
             tr.innerHTML =
                 '<td style="text-align:center;"><input type="checkbox" data-ok="enabled" data-i="' + idx + '"' + (op.enabled !== false ? ' checked' : '') + '></td>' +
                 '<td><div style="display:flex;align-items:center;gap:4px;"><input type="text" data-ok="label" data-i="' + idx + '" value="' + esc(op.label || 'Opening') + '" style="flex:1;min-width:90px;">' + polyBadge + '</div></td>' +
-                '<td><select data-ok="levelId" data-i="' + idx + '">' + levelOpts(op.levelId || 'all_floors_roofs') + '</select></td>' +
+                '<td><select data-ok="levelId" data-i="' + idx + '">' + levelOpts(op.levelId || (lvList[0] ? lvList[0].id : 'all_floors_roofs')) + '</select></td>' +
                 '<td><input type="number" step="0.1" data-ok="x1" data-i="' + idx + '" value="' + (op.x1 !== undefined ? op.x1 : 0) + '"></td>' +
                 '<td><input type="number" step="0.1" data-ok="x2" data-i="' + idx + '" value="' + (op.x2 !== undefined ? op.x2 : 0) + '"></td>' +
                 '<td><input type="number" step="0.1" data-ok="z1" data-i="' + idx + '" value="' + (op.z1 !== undefined ? op.z1 : 0) + '"></td>' +
@@ -1647,12 +1991,31 @@
         var m = state.model;
         var selKeys = Object.keys(state.selectedPlanCols).filter(function (k) { return state.selectedPlanCols[k]; });
         var colsMeta = m.columnsMeta || [];
+        var addColsMeta = m.addColumnsMeta || [];
+        var rawAddCols = Array.isArray(state.project.additionalColumns) ? state.project.additionalColumns : [];
         var ovKeys = Object.keys(state.project.columnOverrides || {});
+
+        function getSelMeta(k) {
+            if (k.indexOf('ADD:') === 0) {
+                var aid = k.slice(4);
+                var acm = addColsMeta.find(function (c) { return c.id === aid; });
+                if (acm) return { isAdd: true, id: aid, label: acm.key + ' (Add)', baseY: acm.baseY, topY: acm.topY, height: acm.height, deleted: false };
+                return null;
+            }
+            var mc = colsMeta.find(function (c) { return c.key === k; });
+            if (mc) return { isAdd: false, id: k, label: mc.key, baseY: mc.baseY, topY: mc.topY, height: mc.height, deleted: Boolean(mc.deleted) };
+            return null;
+        }
+        // Prune stale ADD: selection keys if user deleted an additional column/grid in the table above
+        selKeys = selKeys.filter(function (k) {
+            if (k.indexOf('ADD:') === 0 && !getSelMeta(k)) { delete state.selectedPlanCols[k]; return false; }
+            return true;
+        });
 
         var html = [];
         var delSelCount = selKeys.filter(function (k) {
-            var ci = colsMeta.find(function (c) { return c.key === k; });
-            return ci && ci.deleted;
+            var inf = getSelMeta(k);
+            return inf && inf.deleted;
         }).length;
         var activeSelCount = selKeys.length - delSelCount;
         var deletedKeys = ovKeys.filter(function (k) {
@@ -1662,14 +2025,19 @@
             var ov = state.project.columnOverrides[k];
             return ov && !ov.deleted && colsMeta.some(function (c) { return c.key === k; });
         }).sort();
+        var addHeightOv = addColsMeta.filter(function (acm) {
+            var raw = rawAddCols.find(function (c) { return c && c.id === acm.id; });
+            return raw && ((raw.baseElev !== '' && raw.baseElev !== null && raw.baseElev !== undefined) || (raw.topElev !== '' && raw.topElev !== null && raw.topElev !== undefined));
+        });
         var totalDelCount = deletedKeys.length;
         if (!selKeys.length) {
-            html.push('<div style="color:#475569;">Click any column square in the <strong>Plan Grid Schematic (X–Z)</strong> above to select it and edit its height (<strong>Top / Base</strong>) or <strong>delete / restore</strong> the column.</div>');
+            html.push('<div style="color:#475569;">Click any column square (or teal diamond for Additional Columns) in the <strong>Plan Grid Schematic (X–Z)</strong> above to select it and edit its height (<strong>Top / Base</strong>) or <strong>delete / restore</strong> the column.</div>');
         } else {
-            var firstInfo = colsMeta.find(function (c) { return c.key === selKeys[0]; });
+            var firstInfo = getSelMeta(selKeys[0]);
             var refTop = firstInfo ? firstInfo.topY : 0;
             var refBase = firstInfo ? firstInfo.baseY : 0;
-            html.push('<div style="margin-bottom:8px;"><strong>Selected (' + selKeys.length + '):</strong> <span class="tag tag-blue">' + esc(selKeys.slice(0, 12).join(', ') + (selKeys.length > 12 ? ' …' : '')) + '</span></div>');
+            var selDisp = selKeys.map(function (k) { var inf = getSelMeta(k); return inf ? inf.label : k; });
+            html.push('<div style="margin-bottom:8px;"><strong>Selected (' + selKeys.length + '):</strong> <span class="tag tag-blue">' + esc(selDisp.slice(0, 12).join(', ') + (selDisp.length > 12 ? ' …' : '')) + '</span></div>');
             html.push('<div class="grid-2" style="gap:8px;margin-bottom:8px;">' +
                 '<div style="background:#fff;border:1px solid #cbd5e1;border-radius:5px;padding:7px;">' +
                     '<div style="font-weight:700;font-size:11px;color:#1e3a8a;margin-bottom:4px;">TOP Direction (Up / Down)</div>' +
@@ -1728,21 +2096,41 @@
             '</div>');
         }
 
-        if (heightOvKeys.length > 0) {
+        if (heightOvKeys.length > 0 || addHeightOv.length > 0) {
+            var mainRowsH = heightOvKeys.map(function (k) {
+                var info = colsMeta.find(function (c) { return c.key === k; });
+                if (!info) return '';
+                return '<tr><td><b>' + esc(k) + '</b></td><td class="num">' + info.baseY.toFixed(2) + '</td><td class="num">' + info.topY.toFixed(2) + '</td><td class="num"><b>' + info.height.toFixed(2) + '</b></td><td><button type="button" class="btn btn-sm" style="padding:1px 6px;" title="Reset height override" data-rst-col="' + esc(k) + '">↩</button></td></tr>';
+            }).join('');
+            var addRowsH = addHeightOv.map(function (acm) {
+                return '<tr><td><b style="color:#0f766e;">' + esc(acm.key) + ' (Add)</b></td><td class="num">' + acm.baseY.toFixed(2) + '</td><td class="num">' + acm.topY.toFixed(2) + '</td><td class="num"><b>' + acm.height.toFixed(2) + '</b></td><td><button type="button" class="btn btn-sm" style="padding:1px 6px;" title="Reset additional column height" data-rst-col="ADD:' + esc(acm.id) + '">↩</button></td></tr>';
+            }).join('');
             html.push('<div style="margin-top:8px;max-height:140px;overflow-y:auto;"><table class="data-table" style="background:#fff;font-size:11px;"><thead><tr><th>Col</th><th class="num">Base (m)</th><th class="num">Top (m)</th><th class="num">Total H (m)</th><th style="width:52px;">Reset</th></tr></thead><tbody>' +
-                heightOvKeys.map(function (k) {
-                    var info = colsMeta.find(function (c) { return c.key === k; });
-                    if (!info) return '';
-                    return '<tr><td><b>' + esc(k) + '</b></td><td class="num">' + info.baseY.toFixed(2) + '</td><td class="num">' + info.topY.toFixed(2) + '</td><td class="num"><b>' + info.height.toFixed(2) + '</b></td><td><button type="button" class="btn btn-sm" style="padding:1px 6px;" title="Reset height override" data-rst-col="' + esc(k) + '">↩</button></td></tr>';
-                }).join('') + '</tbody></table></div>');
+                mainRowsH + addRowsH + '</tbody></table></div>');
         }
         box.innerHTML = html.join('');
 
         function applyColChange(mode, val) {
             if (!state.project.columnOverrides) state.project.columnOverrides = {};
+            var addList = Array.isArray(state.project.additionalColumns) ? state.project.additionalColumns : [];
             selKeys.forEach(function (k) {
-                var info = colsMeta.find(function (c) { return c.key === k; });
+                var info = getSelMeta(k);
                 if (!info) return;
+                if (info.isAdd) {
+                    var raw = addList.find(function (c) { return c && c.id === info.id; });
+                    if (!raw) return;
+                    var aBase = (raw.baseElev !== '' && raw.baseElev !== null && raw.baseElev !== undefined && isFinite(Number(raw.baseElev))) ? Number(raw.baseElev) : info.baseY;
+                    var aTop = (raw.topElev !== '' && raw.topElev !== null && raw.topElev !== undefined && isFinite(Number(raw.topElev))) ? Number(raw.topElev) : info.topY;
+                    if (mode === 'dTop') raw.topElev = Math.round((aTop + val) * 1000) / 1000;
+                    else if (mode === 'sTop') raw.topElev = Math.round(val * 1000) / 1000;
+                    else if (mode === 'dBase') raw.baseElev = Math.round((aBase + val) * 1000) / 1000;
+                    else if (mode === 'sBase') raw.baseElev = Math.round(val * 1000) / 1000;
+                    if (raw.topElev !== '' && raw.baseElev !== '' && Number(raw.topElev) <= Number(raw.baseElev) + 0.1) {
+                        if (mode === 'dTop' || mode === 'sTop') raw.topElev = Math.round((Number(raw.baseElev) + 0.5) * 1000) / 1000;
+                        else raw.baseElev = Math.round((Number(raw.topElev) - 0.5) * 1000) / 1000;
+                    }
+                    return;
+                }
                 var cur = state.project.columnOverrides[k] ? Object.assign({}, state.project.columnOverrides[k]) : {};
                 var baseY = cur.baseElev !== undefined ? Number(cur.baseElev) : info.baseY;
                 var topY = cur.topElev !== undefined ? Number(cur.topElev) : info.topY;
@@ -1765,10 +2153,20 @@
         if ($('btn-pc-delete-sel')) $('btn-pc-delete-sel').onclick = function () {
             if (!state.project.columnOverrides) state.project.columnOverrides = {};
             var cnt = 0;
+            var removeAddIds = {};
             selKeys.forEach(function (k) {
+                if (k.indexOf('ADD:') === 0) {
+                    removeAddIds[k.slice(4)] = true;
+                    delete state.selectedPlanCols[k];
+                    cnt++;
+                    return;
+                }
                 var cur = state.project.columnOverrides[k] ? Object.assign({}, state.project.columnOverrides[k]) : {};
                 if (!cur.deleted) { cur.deleted = true; state.project.columnOverrides[k] = cur; cnt++; }
             });
+            if (Object.keys(removeAddIds).length > 0 && Array.isArray(state.project.additionalColumns)) {
+                state.project.additionalColumns = state.project.additionalColumns.filter(function (c) { return c && !removeAddIds[c.id]; });
+            }
             rebuild(true);
             toast('Deleted ' + cnt + ' column(s) from model & STAAD .STD.');
         };
@@ -1796,8 +2194,14 @@
         };
         if ($('btn-pc-restore-all')) $('btn-pc-restore-all').onclick = function () { restoreColumnKeys(deletedKeys); };
         if ($('btn-pc-reset-sel')) $('btn-pc-reset-sel').onclick = function () {
-            if (!state.project.columnOverrides) return;
+            var addList = Array.isArray(state.project.additionalColumns) ? state.project.additionalColumns : [];
             selKeys.forEach(function (k) {
+                if (k.indexOf('ADD:') === 0) {
+                    var raw = addList.find(function (c) { return c && c.id === k.slice(4); });
+                    if (raw) { raw.baseElev = ''; raw.topElev = ''; }
+                    return;
+                }
+                if (!state.project.columnOverrides) return;
                 var cur = state.project.columnOverrides[k];
                 if (!cur) return;
                 delete cur.baseElev;
@@ -1822,7 +2226,13 @@
         });
         box.querySelectorAll('[data-rst-col]').forEach(function (b) {
             b.onclick = function () {
-                if (state.project.columnOverrides) delete state.project.columnOverrides[b.getAttribute('data-rst-col')];
+                var rk = b.getAttribute('data-rst-col');
+                if (rk.indexOf('ADD:') === 0) {
+                    var raw = (state.project.additionalColumns || []).find(function (c) { return c && c.id === rk.slice(4); });
+                    if (raw) { raw.baseElev = ''; raw.topElev = ''; }
+                } else if (state.project.columnOverrides) {
+                    delete state.project.columnOverrides[rk];
+                }
                 rebuild(true);
             };
         });
@@ -1858,18 +2268,62 @@
     function renderSchematics() {
         var m = state.model; if (!m) return;
         // Full-width Interactive Plan Grid Schematic (X–Z) with minimum visual gap so close grids never overlap!
-        var padLeft = 86, padRight = 64, padTop = 52, padBot = 36;
+        var padLeft = 128, padRight = 76, padTop = 84, padBot = 42;
         var targetInnerW = 1080;
         var targetInnerH = Math.max(380, (m.zCoords.length - 1) * 44);
         var minGapX = 48, minGapZ = 38;
         var xMap = buildAxisMapper(m.xCoords, targetInnerW, minGapX);
         var zMap = buildAxisMapper(m.zCoords, targetInnerH, minGapZ);
-        var W = Math.max(1180, Math.round(xMap.span + padLeft + padRight));
-        var H = Math.max(460, Math.round(zMap.span + padTop + padBot));
-        var ox = (W - xMap.span) * 0.5 + (padLeft - padRight) * 0.5;
+        var W = Math.max(1200, Math.round(xMap.span + padLeft + padRight));
+        var H = Math.max(480, Math.round(zMap.span + padTop + padBot));
+        var ox = Math.max(padLeft, (W - xMap.span) * 0.5 + (padLeft - padRight) * 0.5);
         var oy = padTop;
 
         var pSvg = ['<svg width="100%" style="min-width:' + Math.min(W, 960) + 'px;display:block;font-family:monospace;user-select:none;" viewBox="0 0 ' + W + ' ' + H + '">'];
+        // Overall Dimension Lines: Total Length (X) on top, Total Width (Z) on left
+        var totLenVal = Number(m.totalX) || 0;
+        var totWidVal = Number(m.totalZ) || 0;
+        var totLenLbl = 'Total Length (X) = ' + (totLenVal % 1 === 0 ? totLenVal.toFixed(0) : totLenVal.toFixed(2)) + ' m';
+        var totWidLbl = 'Total Width (Z) = ' + (totWidVal % 1 === 0 ? totWidVal.toFixed(0) : totWidVal.toFixed(2)) + ' m';
+        var dimTopY = oy - 56;
+        var xL0 = ox, xR0 = ox + xMap.span, xMid0 = (xL0 + xR0) * 0.5;
+        pSvg.push('<line x1="' + xL0.toFixed(1) + '" y1="' + (dimTopY - 7) + '" x2="' + xL0.toFixed(1) + '" y2="' + (oy - 40) + '" stroke="#1e40af" stroke-width="1.2"/>');
+        pSvg.push('<line x1="' + xR0.toFixed(1) + '" y1="' + (dimTopY - 7) + '" x2="' + xR0.toFixed(1) + '" y2="' + (oy - 40) + '" stroke="#1e40af" stroke-width="1.2"/>');
+        pSvg.push('<line x1="' + xL0.toFixed(1) + '" y1="' + dimTopY + '" x2="' + xR0.toFixed(1) + '" y2="' + dimTopY + '" stroke="#1e40af" stroke-width="1.5"/>');
+        pSvg.push('<polygon points="' + xL0.toFixed(1) + ',' + dimTopY + ' ' + (xL0 + 8).toFixed(1) + ',' + (dimTopY - 4) + ' ' + (xL0 + 8).toFixed(1) + ',' + (dimTopY + 4) + '" fill="#1e40af"/>');
+        pSvg.push('<polygon points="' + xR0.toFixed(1) + ',' + dimTopY + ' ' + (xR0 - 8).toFixed(1) + ',' + (dimTopY - 4) + ' ' + (xR0 - 8).toFixed(1) + ',' + (dimTopY + 4) + '" fill="#1e40af"/>');
+        var lenPillW = Math.max(150, totLenLbl.length * 7.2 + 16);
+        pSvg.push('<rect x="' + (xMid0 - lenPillW * 0.5).toFixed(1) + '" y="' + (dimTopY - 10) + '" width="' + lenPillW.toFixed(1) + '" height="19" rx="4" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>');
+        pSvg.push('<text x="' + xMid0.toFixed(1) + '" y="' + (dimTopY + 3.5) + '" text-anchor="middle" font-size="11" font-weight="bold" fill="#1e3a8a">' + esc(totLenLbl) + '</text>');
+
+        var dimLeftX = ox - 104;
+        var yT0 = oy, yB0 = oy + zMap.span, yMid0 = (yT0 + yB0) * 0.5;
+        pSvg.push('<line x1="' + (dimLeftX - 7) + '" y1="' + yT0.toFixed(1) + '" x2="' + (ox - 34) + '" y2="' + yT0.toFixed(1) + '" stroke="#1e40af" stroke-width="1.2"/>');
+        pSvg.push('<line x1="' + (dimLeftX - 7) + '" y1="' + yB0.toFixed(1) + '" x2="' + (ox - 34) + '" y2="' + yB0.toFixed(1) + '" stroke="#1e40af" stroke-width="1.2"/>');
+        pSvg.push('<line x1="' + dimLeftX + '" y1="' + yT0.toFixed(1) + '" x2="' + dimLeftX + '" y2="' + yB0.toFixed(1) + '" stroke="#1e40af" stroke-width="1.5"/>');
+        pSvg.push('<polygon points="' + dimLeftX + ',' + yT0.toFixed(1) + ' ' + (dimLeftX - 4) + ',' + (yT0 + 8).toFixed(1) + ' ' + (dimLeftX + 4) + ',' + (yT0 + 8).toFixed(1) + '" fill="#1e40af"/>');
+        pSvg.push('<polygon points="' + dimLeftX + ',' + yB0.toFixed(1) + ' ' + (dimLeftX - 4) + ',' + (yB0 - 8).toFixed(1) + ' ' + (dimLeftX + 4) + ',' + (yB0 - 8).toFixed(1) + '" fill="#1e40af"/>');
+        var widPillW = Math.max(142, totWidLbl.length * 7.2 + 16);
+        pSvg.push('<g transform="translate(' + dimLeftX.toFixed(1) + ',' + yMid0.toFixed(1) + ') rotate(-90)">' +
+            '<rect x="' + (-widPillW * 0.5).toFixed(1) + '" y="-10" width="' + widPillW.toFixed(1) + '" height="19" rx="4" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>' +
+            '<text x="0" y="3.5" text-anchor="middle" font-size="11" font-weight="bold" fill="#1e3a8a">' + esc(totWidLbl) + '</text></g>');
+        // Active Vertical Bracing independent per-(Z-Row, X-Bay) map
+        var frVB = state.project.framing || {};
+        var vbCellMap = ensureBracingCellMap(m);
+        var vbBaySet = Object.create(null);
+        var vbRowSet = Object.create(null);
+        m.zLabels.forEach(function (lbl, zi) {
+            var zu = String(lbl).trim().toUpperCase();
+            for (var biC = 0; biC < m.xCoords.length - 1; biC++) {
+                if (vbCellMap[zu + ':' + (biC + 1)]) { vbBaySet[biC] = true; vbRowSet[zi] = true; }
+            }
+        });
+        var isVBMode = Boolean(state.planVBraceMode && !state.planPickOpening);
+        if ($('btn-plan-vbrace-mode')) {
+            $('btn-plan-vbrace-mode').className = 'btn btn-sm' + (isVBMode ? ' btn-primary' : '');
+            $('btn-plan-vbrace-mode').textContent = isVBMode ? '✓ Done V-Bracing' : 'V-Bracing Grids';
+        }
+
         // Grid lines + labels + exact bay spacing labels
         m.xCoords.forEach(function (x, i) {
             var px = ox + xMap.px[i];
@@ -1878,19 +2332,53 @@
             if (i < m.xCoords.length - 1) {
                 var midPx = ox + (xMap.px[i] + xMap.px[i + 1]) * 0.5;
                 var dx = m.xCoords[i + 1] - m.xCoords[i];
-                pSvg.push('<text x="' + midPx.toFixed(1) + '" y="' + (oy - 8) + '" text-anchor="middle" font-size="9.5" fill="#64748b">' + dx.toFixed(dx % 1 === 0 ? 0 : 2) + 'm</text>');
+                var bayActive = Boolean(vbBaySet[i]);
+                if (isVBMode) {
+                    pSvg.push('<g class="plan-vb-bay-all" data-bay="' + (i + 1) + '" style="cursor:pointer;"><title>Bay ' + (i + 1) + ' (' + esc(m.xLabels[i] + '-' + m.xLabels[i + 1]) + '): Click to toggle ALL Z-rows in this bay</title>' +
+                        '<rect x="' + (midPx - 16).toFixed(1) + '" y="' + (oy - 18) + '" width="32" height="14" rx="3" fill="' + (bayActive ? '#7c3aed' : '#f1f5f9') + '" stroke="' + (bayActive ? '#5b21b6' : '#94a3b8') + '" stroke-width="1"/>' +
+                        '<text x="' + midPx.toFixed(1) + '" y="' + (oy - 7.5) + '" text-anchor="middle" font-size="9" font-weight="bold" fill="' + (bayActive ? '#fff' : '#475569') + '">B' + (i + 1) + '</text></g>');
+                } else {
+                    pSvg.push('<text x="' + midPx.toFixed(1) + '" y="' + (oy - 8) + '" text-anchor="middle" font-size="9.5" fill="#64748b">' + dx.toFixed(dx % 1 === 0 ? 0 : 2) + 'm</text>');
+                }
             }
         });
         m.zCoords.forEach(function (z, i) {
             var py = oy + zMap.px[i];
             pSvg.push('<line x1="' + ox.toFixed(1) + '" y1="' + py.toFixed(1) + '" x2="' + (ox + xMap.span).toFixed(1) + '" y2="' + py.toFixed(1) + '" stroke="#94a3b8" stroke-dasharray="5 3"/>');
-            pSvg.push('<text x="' + (ox - 16).toFixed(1) + '" y="' + (py + 4).toFixed(1) + '" text-anchor="end" font-size="12.5" font-weight="bold" fill="#1e3a8a">' + esc(m.zLabels[i]) + '</text>');
+            if (isVBMode) {
+                var rowOn = Boolean(vbRowSet[i]);
+                pSvg.push('<g class="plan-vb-zrow" data-zrow="' + esc(m.zLabels[i]) + '" style="cursor:pointer;"><title>Row ' + esc(m.zLabels[i]) + ': Click to toggle ALL bays on this row</title>' +
+                    '<rect x="' + (ox - 34).toFixed(1) + '" y="' + (py - 9).toFixed(1) + '" width="26" height="18" rx="3" fill="' + (rowOn ? '#7c3aed' : '#f1f5f9') + '" stroke="' + (rowOn ? '#5b21b6' : '#94a3b8') + '" stroke-width="1.2"/>' +
+                    '<text x="' + (ox - 21).toFixed(1) + '" y="' + (py + 4).toFixed(1) + '" text-anchor="middle" font-size="11" font-weight="bold" fill="' + (rowOn ? '#fff' : '#475569') + '">' + esc(m.zLabels[i]) + '</text></g>');
+            } else {
+                pSvg.push('<text x="' + (ox - 16).toFixed(1) + '" y="' + (py + 4).toFixed(1) + '" text-anchor="end" font-size="12.5" font-weight="bold" fill="#1e3a8a">' + esc(m.zLabels[i]) + '</text>');
+            }
             if (i < m.zCoords.length - 1) {
                 var midPy = oy + (zMap.px[i] + zMap.px[i + 1]) * 0.5;
                 var dz = m.zCoords[i + 1] - m.zCoords[i];
                 pSvg.push('<text x="' + (ox - 44).toFixed(1) + '" y="' + (midPy + 3).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="#64748b">' + dz.toFixed(dz % 1 === 0 ? 0 : 2) + 'm</text>');
             }
         });
+        // Vertical Bracing independent cell bars along Z-rows (clickable individually in V-Bracing Grids Mode!)
+        if (frVB.verticalBracing !== 'none' || isVBMode) {
+            for (var vbi = 0; vbi < m.xCoords.length - 1; vbi++) {
+                var vx1 = ox + xMap.px[vbi] + 8, vx2 = ox + xMap.px[vbi + 1] - 8;
+                if (vx2 <= vx1 + 4) continue;
+                for (var vri = 0; vri < m.zCoords.length; vri++) {
+                    var vy = oy + zMap.px[vri];
+                    var zU = String(m.zLabels[vri]).trim().toUpperCase();
+                    var cellKey = zU + ':' + (vbi + 1);
+                    var isBraced = Boolean(vbCellMap[cellKey]);
+                    if (isVBMode) {
+                        pSvg.push('<g class="plan-vb-cell" data-ckey="' + esc(cellKey) + '" style="cursor:pointer;"><title>Row ' + esc(m.zLabels[vri]) + ' · Bay ' + (vbi + 1) + ' (' + esc(m.xLabels[vbi] + '-' + m.xLabels[vbi + 1]) + ') — ' + (isBraced ? 'V-BRACED (click to remove)' : 'click to add V-Bracing here') + '</title>' +
+                            '<line x1="' + vx1.toFixed(1) + '" y1="' + vy.toFixed(1) + '" x2="' + vx2.toFixed(1) + '" y2="' + vy.toFixed(1) + '" stroke="transparent" stroke-width="14"/>' +
+                            '<line x1="' + vx1.toFixed(1) + '" y1="' + vy.toFixed(1) + '" x2="' + vx2.toFixed(1) + '" y2="' + vy.toFixed(1) + '" stroke="' + (isBraced ? '#7c3aed' : '#cbd5e1') + '" stroke-width="' + (isBraced ? '5' : '2.2') + '"' + (isBraced ? ' stroke-linecap="round"' : ' stroke-dasharray="4 3"') + '/></g>');
+                    } else if (isBraced) {
+                        pSvg.push('<line x1="' + vx1.toFixed(1) + '" y1="' + vy.toFixed(1) + '" x2="' + vx2.toFixed(1) + '" y2="' + vy.toFixed(1) + '" stroke="#7c3aed" stroke-width="3.2" stroke-linecap="round" opacity="0.45" pointer-events="none"/>');
+                    }
+                }
+            }
+        }
         // Openings mapped cleanly through xMap/zMap (supports both rectangular and arbitrary multi-point polygons)
         (m.openings || []).forEach(function (op) {
             if (op.isPoly && Array.isArray(op.points) && op.points.length >= 3) {
@@ -1910,6 +2398,61 @@
                 pSvg.push('<text x="' + ((x1 + x2) * 0.5).toFixed(1) + '" y="' + ((y1 + y2) * 0.5 + 4).toFixed(1) + '" text-anchor="middle" font-size="11" font-weight="bold" fill="#b91c1c">' + esc(op.label) + '</text>');
             }
         });
+        // Additional Grids (X & Z) — dashed teal lines decoupled from main structural framing
+        var addXG = m.addXGrids || [];
+        var addZG = m.addZGrids || [];
+        var addColsM = m.addColumnsMeta || [];
+        var addColLookup = Object.create(null);
+        addColsM.forEach(function (ac) { addColLookup[ac.xRef + '|' + ac.zRef] = ac; });
+        addXG.forEach(function (gx) {
+            var pxA = ox + xMap.map(gx.coordM);
+            var coordLblX = gx.coordM.toFixed(gx.coordM % 1 === 0 ? 0 : 2) + 'm';
+            pSvg.push('<line x1="' + pxA.toFixed(1) + '" y1="' + oy + '" x2="' + pxA.toFixed(1) + '" y2="' + (oy + zMap.span).toFixed(1) + '" stroke="#0d9488" stroke-width="1.4" stroke-dasharray="4 3"/>');
+            pSvg.push('<text x="' + pxA.toFixed(1) + '" y="' + (oy - 22) + '" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#0f766e">' + esc(gx.label) + '</text>');
+            pSvg.push('<text x="' + pxA.toFixed(1) + '" y="' + (oy - 34) + '" text-anchor="middle" font-size="8.5" fill="#0d9488">' + coordLblX + '</text>');
+        });
+        addZG.forEach(function (gz) {
+            var pyA = oy + zMap.map(gz.coordM);
+            var coordLblZ = gz.coordM.toFixed(gz.coordM % 1 === 0 ? 0 : 2) + 'm';
+            pSvg.push('<line x1="' + ox.toFixed(1) + '" y1="' + pyA.toFixed(1) + '" x2="' + (ox + xMap.span).toFixed(1) + '" y2="' + pyA.toFixed(1) + '" stroke="#0d9488" stroke-width="1.4" stroke-dasharray="4 3"/>');
+            pSvg.push('<text x="' + (ox - 16).toFixed(1) + '" y="' + (pyA + 4).toFixed(1) + '" text-anchor="end" font-size="11.5" font-weight="bold" fill="#0f766e">' + esc(gz.label) + '</text>');
+            pSvg.push('<text x="' + (ox - 44).toFixed(1) + '" y="' + (pyA + 3).toFixed(1) + '" text-anchor="end" font-size="8.5" fill="#0d9488">' + coordLblZ + '</text>');
+        });
+        // Clickable intersections involving at least one Additional Grid (add on empty click; SELECT on existing click!)
+        if (!pickOp && !isVBMode && (addXG.length > 0 || addZG.length > 0)) {
+            var xPool = m.xCoords.map(function (c, i) { return { ref: 'main:' + i, label: m.xLabels[i], coord: c, isAdd: false }; })
+                .concat(addXG.map(function (g) { return { ref: g.id, label: g.label, coord: g.coordM, isAdd: true }; }));
+            var zPool = m.zCoords.map(function (c, i) { return { ref: 'main:' + i, label: m.zLabels[i], coord: c, isAdd: false }; })
+                .concat(addZG.map(function (g) { return { ref: g.id, label: g.label, coord: g.coordM, isAdd: true }; }));
+            var rawAddList = Array.isArray(state.project.additionalColumns) ? state.project.additionalColumns : [];
+            xPool.forEach(function (xp) {
+                zPool.forEach(function (zp) {
+                    if (!xp.isAdd && !zp.isAdd) return;
+                    var cxA = ox + xMap.map(xp.coord), cyA = oy + zMap.map(zp.coord);
+                    var keyA = xp.ref + '|' + zp.ref;
+                    var existing = addColLookup[keyA];
+                    if (existing) {
+                        var isAddSel = Boolean(state.selectedPlanCols['ADD:' + existing.id]);
+                        var rawAc = rawAddList.find(function (r) { return r && r.id === existing.id; });
+                        var hasAddOv = rawAc && ((rawAc.baseElev !== '' && rawAc.baseElev !== null && rawAc.baseElev !== undefined) || (rawAc.topElev !== '' && rawAc.topElev !== null && rawAc.topElev !== undefined));
+                        var sz = isAddSel ? 8.5 : 7.5;
+                        var ptsD = cxA.toFixed(1) + ',' + (cyA - sz).toFixed(1) + ' ' +
+                                   (cxA + sz).toFixed(1) + ',' + cyA.toFixed(1) + ' ' +
+                                   cxA.toFixed(1) + ',' + (cyA + sz).toFixed(1) + ' ' +
+                                   (cxA - sz).toFixed(1) + ',' + cyA.toFixed(1);
+                        var dFill = isAddSel ? '#027502' : (hasAddOv ? '#d97706' : '#0d9488');
+                        var dStroke = isAddSel ? '#bbf7d0' : '#ffffff';
+                        pSvg.push('<polygon class="plan-add-col-dot" data-add-id="' + esc(existing.id) + '" data-xref="' + esc(xp.ref) + '" data-zref="' + esc(zp.ref) + '" data-pair="' + esc(xp.label + '-' + zp.label) + '" points="' + ptsD + '" fill="' + dFill + '" stroke="' + dStroke + '" stroke-width="2" style="cursor:pointer;"><title>Additional Column ' + esc(existing.key) + ' (' + xp.coord + 'm, ' + zp.coord + 'm) Base ' + existing.baseY + 'm → Top ' + existing.topY + 'm (H=' + existing.height + 'm) — Click to select &amp; edit height / delete</title></polygon>');
+                        if (hasAddOv) {
+                            pSvg.push('<text x="' + cxA.toFixed(1) + '" y="' + (cyA + 18).toFixed(1) + '" text-anchor="middle" font-size="9" font-weight="bold" fill="#b45309">' + existing.height.toFixed(1) + 'm</text>');
+                        }
+                    } else {
+                        pSvg.push('<circle class="plan-add-col-dot" data-add-id="" data-xref="' + esc(xp.ref) + '" data-zref="' + esc(zp.ref) + '" data-pair="' + esc(xp.label + '-' + zp.label) + '" cx="' + cxA.toFixed(1) + '" cy="' + cyA.toFixed(1) + '" r="6" fill="rgba(13,148,136,0.10)" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="2.5 2" style="cursor:pointer;"><title>Click to add Additional Column at ' + esc(xp.label + '-' + zp.label) + ' (' + xp.coord + 'm, ' + zp.coord + 'm)</title></circle>');
+                    }
+                });
+            });
+        }
+
         // Interactive Column squares (including deleted column slots with X so user can restore)
         var pickOp = state.planPickOpening;
         (m.columnsMeta || []).forEach(function (c) {
@@ -1930,47 +2473,85 @@
                 pSvg.push('<text x="' + cx.toFixed(1) + '" y="' + (cy + 18).toFixed(1) + '" text-anchor="middle" font-size="9" font-weight="bold" fill="#b45309">' + c.height.toFixed(1) + 'm</text>');
             }
         });
-        // Pick On Grid overlay for Floor/Roof Openings (supports Rectangle AND Multi-Point / Any Shape)
+        // Pick On Grid overlay for Floor/Roof Openings (supports Main Grids + Additional Columns/Grids, Rectangle & Multi-Point)
+        var pickPtsList = [];
         if (pickOp) {
             var corners = Array.isArray(pickOp.corners) ? pickOp.corners : [];
             var isPolyMode = (pickOp.shapeMode === 'poly');
+            function ptCoordKey(xv, zv) { return Number(xv).toFixed(3) + '|' + Number(zv).toFixed(3); }
+            var seenPick = Object.create(null);
+            // 1. Existing Additional Columns (priority so they show as distinct teal snap points)
+            (m.addColumnsMeta || []).forEach(function (ac) {
+                var pk = ptCoordKey(ac.x, ac.z);
+                if (seenPick[pk]) return;
+                seenPick[pk] = true;
+                pickPtsList.push({ key: pk, x: ac.x, z: ac.z, xLabel: ac.xLabel, zLabel: ac.zLabel, isAddCol: true });
+            });
+            // 2. Main Grid intersections
+            m.xCoords.forEach(function (xv, ix) {
+                m.zCoords.forEach(function (zv, iz) {
+                    var pk = ptCoordKey(xv, zv);
+                    if (seenPick[pk]) return;
+                    seenPick[pk] = true;
+                    pickPtsList.push({ key: pk, x: xv, z: zv, xLabel: m.xLabels[ix], zLabel: m.zLabels[iz], isAddCol: false });
+                });
+            });
+            // 3. Any remaining Additional Grid intersections (even if no column placed yet)
+            if (addXG.length > 0 || addZG.length > 0) {
+                var pxPool = m.xCoords.map(function (c, i) { return { label: m.xLabels[i], coord: c, isAdd: false }; })
+                    .concat(addXG.map(function (g) { return { label: g.label, coord: g.coordM, isAdd: true }; }));
+                var pzPool = m.zCoords.map(function (c, i) { return { label: m.zLabels[i], coord: c, isAdd: false }; })
+                    .concat(addZG.map(function (g) { return { label: g.label, coord: g.coordM, isAdd: true }; }));
+                pxPool.forEach(function (xp) {
+                    pzPool.forEach(function (zp) {
+                        if (!xp.isAdd && !zp.isAdd) return;
+                        var pk = ptCoordKey(xp.coord, zp.coord);
+                        if (seenPick[pk]) return;
+                        seenPick[pk] = true;
+                        pickPtsList.push({ key: pk, x: xp.coord, z: zp.coord, xLabel: xp.label, zLabel: zp.label, isAddCol: false, isAddGrid: true });
+                    });
+                });
+            }
+
             pSvg.push('<rect id="plan-pick-preview-rect" x="0" y="0" width="0" height="0" fill="rgba(220,38,38,0.18)" stroke="#dc2626" stroke-width="2.2" stroke-dasharray="6 3" visibility="hidden" pointer-events="none"/>');
             pSvg.push('<polygon id="plan-pick-preview-poly" points="" fill="rgba(220,38,38,0.18)" stroke="#dc2626" stroke-width="2.2" stroke-dasharray="6 3" visibility="hidden" pointer-events="none"/>');
             pSvg.push('<line id="plan-pick-preview-line" x1="0" y1="0" x2="0" y2="0" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="6 3" visibility="hidden" pointer-events="none"/>');
             pSvg.push('<text id="plan-pick-preview-text" x="0" y="0" text-anchor="middle" font-size="11" font-weight="bold" fill="#991b1b" visibility="hidden" pointer-events="none"></text>');
             if (isPolyMode && corners.length >= 2) {
-                var polyPlaced = corners.map(function (c) { return (ox + xMap.px[c.ix]).toFixed(1) + ',' + (oy + zMap.px[c.iz]).toFixed(1); }).join(' ');
+                var polyPlaced = corners.map(function (c) { return (ox + xMap.map(c.x)).toFixed(1) + ',' + (oy + zMap.map(c.z)).toFixed(1); }).join(' ');
                 if (corners.length >= 3) {
                     pSvg.push('<polygon points="' + polyPlaced + '" fill="rgba(220,38,38,0.12)" stroke="#dc2626" stroke-width="2.6" pointer-events="none"/>');
                 } else {
                     pSvg.push('<polyline points="' + polyPlaced + '" fill="none" stroke="#dc2626" stroke-width="3" pointer-events="none"/>');
                 }
             } else if (!isPolyMode && corners.length >= 2) {
-                var eMinIx = Math.min.apply(null, corners.map(function (c) { return c.ix; }));
-                var eMaxIx = Math.max.apply(null, corners.map(function (c) { return c.ix; }));
-                var eMinIz = Math.min.apply(null, corners.map(function (c) { return c.iz; }));
-                var eMaxIz = Math.max.apply(null, corners.map(function (c) { return c.iz; }));
-                pSvg.push('<line x1="' + (ox + xMap.px[eMinIx]).toFixed(1) + '" y1="' + (oy + zMap.px[eMinIz]).toFixed(1) + '" x2="' + (ox + xMap.px[eMaxIx]).toFixed(1) + '" y2="' + (oy + zMap.px[eMaxIz]).toFixed(1) + '" stroke="#dc2626" stroke-width="3" pointer-events="none"/>');
+                var eMinX = Math.min.apply(null, corners.map(function (c) { return c.x; }));
+                var eMaxX = Math.max.apply(null, corners.map(function (c) { return c.x; }));
+                var eMinZ = Math.min.apply(null, corners.map(function (c) { return c.z; }));
+                var eMaxZ = Math.max.apply(null, corners.map(function (c) { return c.z; }));
+                pSvg.push('<line x1="' + (ox + xMap.map(eMinX)).toFixed(1) + '" y1="' + (oy + zMap.map(eMinZ)).toFixed(1) + '" x2="' + (ox + xMap.map(eMaxX)).toFixed(1) + '" y2="' + (oy + zMap.map(eMaxZ)).toFixed(1) + '" stroke="#dc2626" stroke-width="3" pointer-events="none"/>');
             }
             corners.forEach(function (c, ci) {
-                var cxP = ox + xMap.px[c.ix];
-                var cyP = oy + zMap.px[c.iz];
+                var cxP = ox + xMap.map(c.x);
+                var cyP = oy + zMap.map(c.z);
                 pSvg.push('<circle cx="' + cxP.toFixed(1) + '" cy="' + cyP.toFixed(1) + '" r="' + (ci === 0 && isPolyMode && corners.length >= 3 ? 13 : 11) + '" fill="' + (ci === 0 && isPolyMode && corners.length >= 3 ? 'rgba(22,163,74,0.22)' : 'rgba(220,38,38,0.16)') + '" stroke="' + (ci === 0 && isPolyMode && corners.length >= 3 ? '#16a34a' : '#dc2626') + '" stroke-width="2.5" pointer-events="none"/>');
                 pSvg.push('<text x="' + cxP.toFixed(1) + '" y="' + (cyP - 16).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="bold" fill="' + (ci === 0 && isPolyMode && corners.length >= 3 ? '#15803d' : '#b91c1c') + '" pointer-events="none">C' + (ci + 1) + ' (' + esc(c.xLabel) + '–' + esc(c.zLabel) + ')</text>');
             });
-            m.xCoords.forEach(function (xv, ix) {
-                var px = ox + xMap.px[ix];
-                m.zCoords.forEach(function (zv, iz) {
-                    var py = oy + zMap.px[iz];
-                    var isFirstClose = isPolyMode && corners.length >= 3 && corners[0].ix === ix && corners[0].iz === iz;
-                    var isPicked = corners.some(function (c) { return c.ix === ix && c.iz === iz; });
-                    var tip = isFirstClose
-                        ? ('Click C1 (' + m.xLabels[ix] + '–' + m.zLabels[iz] + ') to close & finish opening')
-                        : ('Grid ' + m.xLabels[ix] + '–' + m.zLabels[iz] + ' (' + xv + ' m, ' + zv + ' m) — ' + (corners.length ? (isPolyMode ? 'Click to add next vertex' : 'Click to add corner / finish opening') : 'Click for Corner 1'));
-                    pSvg.push('<g class="plan-grid-pick-pt" data-ix="' + ix + '" data-iz="' + iz + '" style="cursor:' + (isFirstClose ? 'pointer' : 'crosshair') + ';"><title>' + esc(tip) + '</title>' +
-                        '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="14" fill="transparent"/>' +
-                        '<circle class="pick-vis" cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + (isFirstClose ? 7.5 : (isPicked ? 6.5 : 5)) + '" fill="' + (isFirstClose ? '#16a34a' : (isPicked ? '#dc2626' : '#ffffff')) + '" stroke="' + (isFirstClose ? '#14532d' : (isPicked ? '#7f1d1d' : '#dc2626')) + '" stroke-width="2"/></g>');
-                });
+            pickPtsList.forEach(function (pp, pidx) {
+                var px = ox + xMap.map(pp.x);
+                var py = oy + zMap.map(pp.z);
+                var isFirstClose = isPolyMode && corners.length >= 3 && ptCoordKey(corners[0].x, corners[0].z) === pp.key;
+                var isPicked = corners.some(function (c) { return ptCoordKey(c.x, c.z) === pp.key; });
+                var pTypeLbl = pp.isAddCol ? 'Add Col ' : (pp.isAddGrid ? 'Add Grid ' : 'Grid ');
+                var tip = isFirstClose
+                    ? ('Click C1 (' + pp.xLabel + '–' + pp.zLabel + ') to close & finish opening')
+                    : (pTypeLbl + pp.xLabel + '–' + pp.zLabel + ' (' + pp.x + ' m, ' + pp.z + ' m) — ' + (corners.length ? (isPolyMode ? 'Click to add next vertex' : 'Click to add corner / finish opening') : 'Click for Corner 1'));
+                var baseStroke = isFirstClose ? '#14532d' : (isPicked ? '#7f1d1d' : (pp.isAddCol ? '#0d9488' : (pp.isAddGrid ? '#0f766e' : '#dc2626')));
+                var baseFill = isFirstClose ? '#16a34a' : (isPicked ? '#dc2626' : (pp.isAddCol ? '#ccfbf1' : '#ffffff'));
+                var baseR = isFirstClose ? 7.5 : (isPicked ? 6.5 : (pp.isAddCol ? 6.5 : 5));
+                pSvg.push('<g class="plan-grid-pick-pt" data-pidx="' + pidx + '" style="cursor:' + (isFirstClose ? 'pointer' : 'crosshair') + ';"><title>' + esc(tip) + '</title>' +
+                    '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="14" fill="transparent"/>' +
+                    '<circle class="pick-vis" data-base-r="' + baseR + '" data-base-fill="' + baseFill + '" cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + baseR + '" fill="' + baseFill + '" stroke="' + baseStroke + '" stroke-width="2"/></g>');
             });
         }
         pSvg.push('</svg>');
@@ -1983,29 +2564,31 @@
             var prevText = $('plan-pick-preview-text');
             var curCorners = Array.isArray(pickOp.corners) ? pickOp.corners : [];
             var curPoly = (pickOp.shapeMode === 'poly');
+            function ck2(xv, zv) { return Number(xv).toFixed(3) + '|' + Number(zv).toFixed(3); }
             $('svg-plan').querySelectorAll('.plan-grid-pick-pt').forEach(function (gEl) {
-                var ix = parseInt(gEl.getAttribute('data-ix'), 10);
-                var iz = parseInt(gEl.getAttribute('data-iz'), 10);
+                var pidx = parseInt(gEl.getAttribute('data-pidx'), 10);
+                var pp = pickPtsList[pidx];
+                if (!pp) return;
                 var vis = gEl.querySelector('.pick-vis');
-                var isPicked = curCorners.some(function (c) { return c.ix === ix && c.iz === iz; });
+                var isPicked = curCorners.some(function (c) { return ck2(c.x, c.z) === pp.key; });
                 gEl.addEventListener('mouseenter', function () {
                     if (vis && !isPicked) {
-                        vis.setAttribute('r', '7');
-                        vis.setAttribute('fill', '#fee2e2');
+                        vis.setAttribute('r', '7.5');
+                        vis.setAttribute('fill', pp.isAddCol || pp.isAddGrid ? '#99f6e4' : '#fee2e2');
                     }
                     if (!curCorners.length) return;
                     if (curPoly) {
-                        var polyAll = curCorners.concat([{ ix: ix, iz: iz, x: m.xCoords[ix], z: m.zCoords[iz] }]);
+                        var polyAll = curCorners.concat([pp]);
                         if (polyAll.length >= 3 && prevPoly) {
-                            prevPoly.setAttribute('points', polyAll.map(function (c) { return (ox + xMap.px[c.ix]).toFixed(1) + ',' + (oy + zMap.px[c.iz]).toFixed(1); }).join(' '));
+                            prevPoly.setAttribute('points', polyAll.map(function (c) { return (ox + xMap.map(c.x)).toFixed(1) + ',' + (oy + zMap.map(c.z)).toFixed(1); }).join(' '));
                             prevPoly.setAttribute('visibility', 'visible');
                             if (prevLine) prevLine.setAttribute('visibility', 'hidden');
                         } else if (prevLine) {
                             var lp = curCorners[curCorners.length - 1];
-                            prevLine.setAttribute('x1', (ox + xMap.px[lp.ix]).toFixed(1));
-                            prevLine.setAttribute('y1', (oy + zMap.px[lp.iz]).toFixed(1));
-                            prevLine.setAttribute('x2', (ox + xMap.px[ix]).toFixed(1));
-                            prevLine.setAttribute('y2', (oy + zMap.px[iz]).toFixed(1));
+                            prevLine.setAttribute('x1', (ox + xMap.map(lp.x)).toFixed(1));
+                            prevLine.setAttribute('y1', (oy + zMap.map(lp.z)).toFixed(1));
+                            prevLine.setAttribute('x2', (ox + xMap.map(pp.x)).toFixed(1));
+                            prevLine.setAttribute('y2', (oy + zMap.map(pp.z)).toFixed(1));
                             prevLine.setAttribute('visibility', 'visible');
                             if (prevPoly) prevPoly.setAttribute('visibility', 'hidden');
                         }
@@ -2013,19 +2596,19 @@
                         if (prevText) prevText.setAttribute('visibility', 'hidden');
                         return;
                     }
-                    var all = curCorners.concat([{ ix: ix, iz: iz, x: m.xCoords[ix], z: m.zCoords[iz] }]);
-                    var minIx = Math.min.apply(null, all.map(function (c) { return c.ix; }));
-                    var maxIx = Math.max.apply(null, all.map(function (c) { return c.ix; }));
-                    var minIz = Math.min.apply(null, all.map(function (c) { return c.iz; }));
-                    var maxIz = Math.max.apply(null, all.map(function (c) { return c.iz; }));
-                    var xA = ox + xMap.px[minIx], xB = ox + xMap.px[maxIx];
-                    var yA = oy + zMap.px[minIz], yB = oy + zMap.px[maxIz];
-                    if (minIx !== maxIx && minIz !== maxIz) {
+                    var all = curCorners.concat([pp]);
+                    var minX = Math.min.apply(null, all.map(function (c) { return c.x; }));
+                    var maxX = Math.max.apply(null, all.map(function (c) { return c.x; }));
+                    var minZ = Math.min.apply(null, all.map(function (c) { return c.z; }));
+                    var maxZ = Math.max.apply(null, all.map(function (c) { return c.z; }));
+                    var xA = ox + xMap.map(minX), xB = ox + xMap.map(maxX);
+                    var yA = oy + zMap.map(minZ), yB = oy + zMap.map(maxZ);
+                    if (maxX - minX >= 0.02 && maxZ - minZ >= 0.02) {
                         if (prevLine) prevLine.setAttribute('visibility', 'hidden');
                         if (prevPoly) prevPoly.setAttribute('visibility', 'hidden');
                         if (prevRect && prevText) {
-                            var dxM = Math.abs(m.xCoords[maxIx] - m.xCoords[minIx]);
-                            var dzM = Math.abs(m.zCoords[maxIz] - m.zCoords[minIz]);
+                            var dxM = Math.abs(maxX - minX);
+                            var dzM = Math.abs(maxZ - minZ);
                             prevRect.setAttribute('x', xA.toFixed(1));
                             prevRect.setAttribute('y', yA.toFixed(1));
                             prevRect.setAttribute('width', Math.max(4, xB - xA).toFixed(1));
@@ -2036,7 +2619,7 @@
                             prevText.textContent = dxM.toFixed(dxM % 1 === 0 ? 0 : 2) + ' × ' + dzM.toFixed(dzM % 1 === 0 ? 0 : 2) + ' m';
                             prevText.setAttribute('visibility', 'visible');
                         }
-                    } else if (minIx !== maxIx || minIz !== maxIz) {
+                    } else if (maxX - minX >= 0.02 || maxZ - minZ >= 0.02) {
                         if (prevRect) prevRect.setAttribute('visibility', 'hidden');
                         if (prevPoly) prevPoly.setAttribute('visibility', 'hidden');
                         if (prevText) prevText.setAttribute('visibility', 'hidden');
@@ -2051,8 +2634,8 @@
                 });
                 gEl.addEventListener('mouseleave', function () {
                     if (vis && !isPicked) {
-                        vis.setAttribute('r', '5');
-                        vis.setAttribute('fill', '#ffffff');
+                        vis.setAttribute('r', vis.getAttribute('data-base-r') || '5');
+                        vis.setAttribute('fill', vis.getAttribute('data-base-fill') || '#ffffff');
                     }
                     if (prevRect) prevRect.setAttribute('visibility', 'hidden');
                     if (prevPoly) prevPoly.setAttribute('visibility', 'hidden');
@@ -2060,15 +2643,14 @@
                     if (prevText) prevText.setAttribute('visibility', 'hidden');
                 });
                 gEl.addEventListener('click', function () {
-                    var pt = { ix: ix, iz: iz, x: m.xCoords[ix], z: m.zCoords[iz], xLabel: m.xLabels[ix], zLabel: m.zLabels[iz] };
+                    var pt = { key: pp.key, x: pp.x, z: pp.z, xLabel: pp.xLabel, zLabel: pp.zLabel, isAddCol: pp.isAddCol };
                     var cs = state.planPickOpening.corners;
                     if (state.planPickOpening.shapeMode === 'poly') {
-                        // Clicking C1 again closes & finalizes the multi-point opening!
-                        if (cs.length >= 3 && cs[0].ix === pt.ix && cs[0].iz === pt.iz) {
+                        if (cs.length >= 3 && ck2(cs[0].x, cs[0].z) === pt.key) {
                             finalizePickedOpening();
                             return;
                         }
-                        if (cs.some(function (c) { return c.ix === pt.ix && c.iz === pt.iz; })) {
+                        if (cs.some(function (c) { return ck2(c.x, c.z) === pt.key; })) {
                             toast('Point already picked — click a new intersection or click C1 / Finish.');
                             return;
                         }
@@ -2076,22 +2658,74 @@
                         renderSchematics();
                         return;
                     }
-                    if (cs.some(function (c) { return c.ix === pt.ix && c.iz === pt.iz; })) {
-                        toast('Select a different grid intersection.');
+                    if (cs.some(function (c) { return ck2(c.x, c.z) === pt.key; })) {
+                        toast('Select a different grid or additional column intersection.');
                         return;
                     }
                     cs.push(pt);
-                    var minIx = Math.min.apply(null, cs.map(function (c) { return c.ix; }));
-                    var maxIx = Math.max.apply(null, cs.map(function (c) { return c.ix; }));
-                    var minIz = Math.min.apply(null, cs.map(function (c) { return c.iz; }));
-                    var maxIz = Math.max.apply(null, cs.map(function (c) { return c.iz; }));
-                    // If still collinear (1 corner or points along one grid line), keep collecting corners cleanly
-                    if (minIx === maxIx || minIz === maxIz) {
+                    var minX = Math.min.apply(null, cs.map(function (c) { return c.x; }));
+                    var maxX = Math.max.apply(null, cs.map(function (c) { return c.x; }));
+                    var minZ = Math.min.apply(null, cs.map(function (c) { return c.z; }));
+                    var maxZ = Math.max.apply(null, cs.map(function (c) { return c.z; }));
+                    if (maxX - minX < 0.02 || maxZ - minZ < 0.02) {
                         renderSchematics();
                         return;
                     }
                     finalizePickedOpening();
                 });
+            });
+        } else if (isVBMode) {
+            var vbBanner = $('plan-pick-opening-banner');
+            if (vbBanner) {
+                vbBanner.style.display = 'block';
+                vbBanner.style.background = '#f5f3ff';
+                vbBanner.style.borderColor = '#c4b5fd';
+                vbBanner.style.color = '#5b21b6';
+                vbBanner.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+                    '<span><strong>Vertical Bracing Grid Mode:</strong> Click any <strong>X-bay bar</strong> (purple = braced, dashed grey = unbraced) or <strong>B#</strong> pill to toggle Braced X-Bays. Click any <strong>Z-Row</strong> badge on the left to toggle Vertical Bracing Z-Rows.</span>' +
+                    '<button type="button" class="btn btn-sm btn-primary" id="btn-vb-mode-done" style="padding:2px 10px;">Done</button>' +
+                '</div>';
+                if ($('btn-vb-mode-done')) $('btn-vb-mode-done').onclick = function () { state.planVBraceMode = false; renderSchematics(); };
+            }
+            $('svg-plan').querySelectorAll('.plan-vb-cell').forEach(function (el) {
+                el.onclick = function () {
+                    var ck = el.getAttribute('data-ckey');
+                    var map = ensureBracingCellMap(m);
+                    if (map[ck]) delete map[ck];
+                    else map[ck] = true;
+                    syncBraceSummaryFromCellMap(m);
+                    rebuild(true);
+                };
+            });
+            $('svg-plan').querySelectorAll('.plan-vb-bay-all').forEach(function (el) {
+                el.onclick = function () {
+                    var bNum = parseInt(el.getAttribute('data-bay'), 10);
+                    if (!isFinite(bNum)) return;
+                    var map = ensureBracingCellMap(m);
+                    var anyOn = m.zLabels.some(function (lbl) { return map[String(lbl).trim().toUpperCase() + ':' + bNum]; });
+                    m.zLabels.forEach(function (lbl) {
+                        var ck = String(lbl).trim().toUpperCase() + ':' + bNum;
+                        if (anyOn) delete map[ck];
+                        else map[ck] = true;
+                    });
+                    syncBraceSummaryFromCellMap(m);
+                    rebuild(true);
+                };
+            });
+            $('svg-plan').querySelectorAll('.plan-vb-zrow').forEach(function (el) {
+                el.onclick = function () {
+                    var zUp = String(el.getAttribute('data-zrow') || '').trim().toUpperCase();
+                    var map = ensureBracingCellMap(m);
+                    var nBays = Math.max(0, m.xCoords.length - 1);
+                    var anyOn = false;
+                    for (var bi = 1; bi <= nBays; bi++) { if (map[zUp + ':' + bi]) anyOn = true; }
+                    for (var bi2 = 1; bi2 <= nBays; bi2++) {
+                        if (anyOn) delete map[zUp + ':' + bi2];
+                        else map[zUp + ':' + bi2] = true;
+                    }
+                    syncBraceSummaryFromCellMap(m);
+                    rebuild(true);
+                };
             });
         } else {
             $('svg-plan').querySelectorAll('.plan-col-dot').forEach(function (dot) {
@@ -2100,6 +2734,28 @@
                     if (state.selectedPlanCols[k]) delete state.selectedPlanCols[k];
                     else state.selectedPlanCols[k] = true;
                     renderSchematics();
+                };
+            });
+            $('svg-plan').querySelectorAll('.plan-add-col-dot').forEach(function (dot) {
+                dot.onclick = function () {
+                    var addId = dot.getAttribute('data-add-id');
+                    if (addId) {
+                        var sk = 'ADD:' + addId;
+                        if (state.selectedPlanCols[sk]) delete state.selectedPlanCols[sk];
+                        else { state.selectedPlanCols[sk] = true; state.planColPanelOpen = true; }
+                        renderSchematics();
+                        return;
+                    }
+                    var xr = dot.getAttribute('data-xref');
+                    var zr = dot.getAttribute('data-zref');
+                    var pair = dot.getAttribute('data-pair') || '';
+                    var ag = ensureAddGrids();
+                    var newId = 'ac_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+                    ag.cols.push({ id: newId, xRef: xr, zRef: zr, baseElev: '', topElev: '', connectBeams: false, enabled: true });
+                    state.selectedPlanCols['ADD:' + newId] = true;
+                    state.planColPanelOpen = true;
+                    rebuild(true);
+                    toast('Added Additional Column at ' + pair + ' — selected in Col Panel.');
                 };
             });
         }
@@ -2125,6 +2781,12 @@
                 eSvg.push('<line x1="' + cx.toFixed(1) + '" y1="' + (eH - ePadY - (cMax - minY) * sy).toFixed(1) + '" x2="' + cx.toFixed(1) + '" y2="' + (eH - ePadY - (cMin - minY) * sy).toFixed(1) + '" stroke="' + (hasOv ? '#d97706' : '#1d4ed8') + '" stroke-width="5"/>');
             }
             eSvg.push('<text x="' + cx.toFixed(1) + '" y="' + (eH - 14) + '" text-anchor="middle" font-size="11" font-weight="bold" fill="#1e3a8a">' + esc(m.xLabels[i]) + '</text>');
+        });
+        // Render Additional Columns in Elevation Profile (teal dashed/distinct vertical lines)
+        (m.addColumnsMeta || []).forEach(function (ac) {
+            var cxA = eLeft + (ac.x / Math.max(m.totalX, 1)) * (eRight - eLeft);
+            eSvg.push('<line x1="' + cxA.toFixed(1) + '" y1="' + (eH - ePadY - (ac.topY - minY) * sy).toFixed(1) + '" x2="' + cxA.toFixed(1) + '" y2="' + (eH - ePadY - (ac.baseY - minY) * sy).toFixed(1) + '" stroke="#0d9488" stroke-width="4" stroke-dasharray="6 3"/>');
+            eSvg.push('<text x="' + cxA.toFixed(1) + '" y="' + (eH - 28) + '" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#0f766e">' + esc(ac.xLabel) + '</text>');
         });
         lvs.forEach(function (lv) {
             var yPx = eH - ePadY - (lv.elevation - minY) * sy;
@@ -2510,6 +3172,44 @@
         [['g-x-sp', 'xSpacings'], ['g-x-lbl', 'xLabels'], ['g-z-sp', 'zSpacings'], ['g-z-lbl', 'zLabels']].forEach(function (pair) {
             $(pair[0]).oninput = function (e) { state.project.geometry[pair[1]] = e.target.value; rebuild(); };
         });
+        // Additional Grids (X & Z) & Additional Columns bindings
+        if ($('btn-add-xgrid')) $('btn-add-xgrid').onclick = function () {
+            var ag = ensureAddGrids();
+            var m = state.model || SteelModelGen.build(state.project);
+            var defX = m.xCoords.length > 1 ? Number(((m.xCoords[0] + m.xCoords[1]) * 0.5).toFixed(2)) : 3;
+            var n = ag.addX.length + 1;
+            var baseLbl = (m.xLabels[0] || '1') + String.fromCharCode(96 + ((n - 1) % 26) + 1);
+            ag.addX.push({ id: 'ax_' + Date.now() + '_' + n, label: baseLbl, coordM: defX, enabled: true });
+            rebuild(true);
+            toast('Added Additional X-Grid ' + baseLbl + ' at ' + defX + ' m');
+        };
+        if ($('btn-add-zgrid')) $('btn-add-zgrid').onclick = function () {
+            var ag = ensureAddGrids();
+            var m = state.model || SteelModelGen.build(state.project);
+            var defZ = m.zCoords.length > 1 ? Number(((m.zCoords[0] + m.zCoords[1]) * 0.5).toFixed(2)) : 5;
+            var n = ag.addZ.length + 1;
+            var baseLbl = (m.zLabels[0] || 'A') + String.fromCharCode(96 + ((n - 1) % 26) + 1);
+            ag.addZ.push({ id: 'az_' + Date.now() + '_' + n, label: baseLbl, coordM: defZ, enabled: true });
+            rebuild(true);
+            toast('Added Additional Z-Grid ' + baseLbl + ' at ' + defZ + ' m');
+        };
+        if ($('btn-add-col')) $('btn-add-col').onclick = function () {
+            var ag = ensureAddGrids();
+            var firstAX = ag.addX.find(function (x) { return x && x.enabled !== false; });
+            var firstAZ = ag.addZ.find(function (z) { return z && z.enabled !== false; });
+            if (!firstAX && !firstAZ) {
+                toast('Add an Additional X-Grid or Z-Grid first.');
+                return;
+            }
+            ag.cols.push({
+                id: 'ac_' + Date.now() + '_' + (ag.cols.length + 1),
+                xRef: firstAX ? firstAX.id : 'main:0',
+                zRef: firstAZ ? firstAZ.id : 'main:0',
+                baseElev: '', topElev: '', connectBeams: false, enabled: true
+            });
+            rebuild(true);
+            toast('Added Additional Column.');
+        };
         $('btn-add-level').onclick = function () {
             var last = state.project.levels[state.project.levels.length - 1];
             state.project.levels.push({ id: 'sl_' + Date.now(), name: 'New Level', category: 'roof', roofType: 'other', elevation: last ? Number(last.elevation) + 4 : 10, hasBeams: true, hasDeck: true, deckThkMm: 125, xRange: '', zRange: '', enabled: true });
@@ -2537,9 +3237,15 @@
             rebuild(true);
             toast('Added opening — edit coordinates in the table above.');
         };
+        if ($('btn-plan-vbrace-mode')) $('btn-plan-vbrace-mode').onclick = function () {
+            if (state.planPickOpening) cancelPickOpeningOnGrid();
+            state.planVBraceMode = !state.planVBraceMode;
+            renderSchematics();
+        };
         $('btn-plan-sel-all').onclick = function () {
             if (!state.model) return;
             (state.model.columnsMeta || []).forEach(function (c) { state.selectedPlanCols[c.key] = true; });
+            (state.model.addColumnsMeta || []).forEach(function (ac) { state.selectedPlanCols['ADD:' + ac.id] = true; });
             renderSchematics();
         };
         if ($('btn-toggle-plan-col-panel')) $('btn-toggle-plan-col-panel').onclick = function () {
@@ -2601,8 +3307,22 @@
             };
         });
         $('fr-br-type').onchange = function (e) { state.project.framing.verticalBracing = e.target.value; rebuild(); };
-        $('fr-br-bays').oninput = function (e) { state.project.framing.bracingBayIndices = e.target.value; rebuild(); };
+        $('fr-br-bays').oninput = function (e) {
+            state.project.framing.bracingBayIndices = e.target.value;
+            var mNow = state.model;
+            var newMap = {};
+            if (mNow) {
+                var bays = String(e.target.value || '').split(/[\s,;]+/).map(function (s) { return parseInt(s, 10); }).filter(function (v) { return isFinite(v) && v >= 1 && v < mNow.xCoords.length; });
+                mNow.zLabels.forEach(function (lbl) {
+                    var zu = String(lbl).trim().toUpperCase();
+                    bays.forEach(function (b) { newMap[zu + ':' + b] = true; });
+                });
+            }
+            state.project.framing.bracingCellMap = newMap;
+            rebuild();
+        };
         $('fr-br-offz').oninput = function (e) { state.project.framing.bracingOffsetZ = Number(e.target.value) || 0; rebuild(); };
+        if ($('fr-br-dbl-flange')) $('fr-br-dbl-flange').onchange = function (e) { state.project.framing.doubleFlangeBracing = (e.target.value === 'true'); rebuild(true); };
         $('fr-mf-h-brace').onchange = function (e) { state.project.framing.mainFrameHorizBracing = (e.target.value === 'true'); rebuild(); };
         $('fr-br-angle-max').onchange = function (e) { state.project.framing.braceAngleMaxDeg = Number(e.target.value) || 60; rebuild(); };
         $('fr-h-brace').onchange = function (e) { state.project.framing.horizontalPlanBracing = (e.target.value === 'true'); rebuild(); };
@@ -2611,6 +3331,41 @@
         $('fr-deck-on').onchange = function (e) { state.project.framing.deckPlateEnabled = (e.target.value === 'true'); rebuild(); };
         $('fr-dff-beam').onchange = function (e) { state.project.framing.dffBeams = Number(e.target.value) || 325; rebuild(false); };
         $('fr-cmz').onchange = function (e) { state.project.framing.cmz = Number(e.target.value) || 0.85; rebuild(false); };
+        if ($('btn-add-cust-hbr')) $('btn-add-cust-hbr').onclick = function () {
+            var fr = state.project.framing || (state.project.framing = {});
+            if (!Array.isArray(fr.customHBraces)) fr.customHBraces = [];
+            var m = state.model || SteelModelGen.build(state.project);
+            var defElev = m.activeLevels.length >= 2 ? Number(((m.activeLevels[0].elevation + m.activeLevels[1].elevation) * 0.5).toFixed(2)) : 5.0;
+            fr.customHBraces.push({
+                id: 'chb_' + Date.now(),
+                zRow: m.zLabels[0] || 'A',
+                xFrom: m.xLabels[0] || '1',
+                xTo: m.xLabels[Math.min(1, m.xLabels.length - 1)] || '2',
+                elevM: defElev,
+                enabled: true
+            });
+            rebuild(true);
+            toast('Added Custom Horizontal Bracing at EL ' + defElev + ' m.');
+        };
+        if ($('btn-add-vbr-shift')) $('btn-add-vbr-shift').onclick = function () {
+            var fr = state.project.framing || (state.project.framing = {});
+            if (!Array.isArray(fr.vertBraceShifts)) fr.vertBraceShifts = [];
+            var m = state.model || SteelModelGen.build(state.project);
+            var eLo = m.activeLevels.length >= 2 ? m.activeLevels[1].elevation : 0;
+            var eHi = m.activeLevels.length >= 1 ? m.activeLevels[m.activeLevels.length - 1].elevation : 10;
+            fr.vertBraceShifts.push({
+                id: 'vbs_' + Date.now(),
+                mode: 'shift',
+                zRow: m.zLabels[0] || 'A',
+                fromBay: 1,
+                toBay: Math.min(2, Math.max(1, m.xCoords.length - 1)),
+                elevMin: eLo,
+                elevMax: eHi,
+                enabled: true
+            });
+            rebuild(true);
+            toast('Added Vertical Bracing Shift rule.');
+        };
         $('fr-track').onchange = function (e) { state.project.framing.track = parseInt(e.target.value, 10) || 0; rebuild(false); };
 
         // Transverse Roof Truss bindings
@@ -2715,7 +3470,7 @@
 
         // Annotation checkboxes
         [['v-lbl-nodes', 'nodeLabels'], ['v-lbl-cols', 'colLabels'], ['v-lbl-beams', 'beamLabels'],
-         ['v-lbl-braces', 'braceLabels'], ['v-lbl-plates', 'plateLabels'], ['v-lbl-members', 'memberLabels'], ['v-lbl-grids', 'gridLabels']
+         ['v-lbl-braces', 'braceLabels'], ['v-lbl-plates', 'plateLabels'], ['v-lbl-members', 'memberLabels'], ['v-lbl-grids', 'gridLabels'], ['v-lbl-floors', 'floorLabels']
         ].forEach(function (pair) {
             $(pair[0]).onchange = function (e) { Steel3D.state.visibility[pair[1]] = e.target.checked; Steel3D.render(); };
         });

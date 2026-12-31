@@ -46,7 +46,8 @@
                 braceLabels: false,
                 plateLabels: false,
                 memberLabels: false,
-                gridLabels: true
+                gridLabels: true,
+                floorLabels: true
             },
             windDirection: 'off' // 'off'|'+X'|'-X'|'+Z'|'-Z'
         },
@@ -559,7 +560,7 @@
         layer.innerHTML = '';
         var vis = Steel3D.state.visibility;
         var anyMem = Boolean(vis.memberLabels || vis.colLabels || vis.beamLabels || vis.braceLabels);
-        if (!vis.nodeLabels && !anyMem && !vis.plateLabels && !vis.gridLabels && vis.axes === false && !Steel3D.labelsData.measure) return;
+        if (!vis.nodeLabels && !anyMem && !vis.plateLabels && !vis.gridLabels && !vis.floorLabels && vis.axes === false && !Steel3D.labelsData.measure) return;
 
         var w = Steel3D.renderer.domElement.clientWidth;
         var h = Steel3D.renderer.domElement.clientHeight;
@@ -586,11 +587,14 @@
         if (vis.axes !== false) {
             (Steel3D.labelsData.axes || []).forEach(function (a) { projectLabel(a, a.text, a.cls); });
         }
-        if (vis.gridLabels) {
+        if (vis.gridLabels || vis.floorLabels) {
             var clipOn = Boolean(Steel3D.clip && Steel3D.clip.enabled);
             (Steel3D.labelsData.grids || []).forEach(function (g) {
-                if (clipOn && g.isLevelLabel) return;
-                projectLabel(g, g.text, 'grid-lbl');
+                if (g.isLevelLabel) {
+                    if (vis.floorLabels && !clipOn) projectLabel(g, g.text, 'grid-lbl');
+                } else {
+                    if (vis.gridLabels) projectLabel(g, g.text, 'grid-lbl');
+                }
             });
         }
         if (vis.nodeLabels) {
@@ -1489,6 +1493,10 @@
             var a = model.nodeById[m.n1], b = model.nodeById[m.n2];
             if (!a || !b) return;
             var p1 = new THREE.Vector3(a.x, a.y, a.z), p2 = new THREE.Vector3(b.x, b.y, b.z);
+            if (m.isDoubleFlange && m.offsetZ) {
+                p1.z += Number(m.offsetZ) || 0;
+                p2.z += Number(m.offsetZ) || 0;
+            }
             var len = p1.distanceTo(p2);
             if (len < 0.01) return;
             var mid = p1.clone().add(p2).multiplyScalar(0.5);
@@ -1555,24 +1563,32 @@
             Steel3D.pickables.push(mesh);
         });
 
-        // Deck plates
+        // Deck plates (supports both 3-node triangular plates and 4-node quad plates)
         var edgeMat = new THREE.LineBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.42 });
         model.plates.forEach(function (pl) {
             var pts = pl.nodes.map(function (nid) { return model.nodeById[nid]; });
-            if (pts.some(function (x) { return !x; })) return;
-            var pos = new Float32Array([
-                pts[0].x, pts[0].y, pts[0].z, pts[1].x, pts[1].y, pts[1].z, pts[2].x, pts[2].y, pts[2].z,
-                pts[0].x, pts[0].y, pts[0].z, pts[2].x, pts[2].y, pts[2].z, pts[3].x, pts[3].y, pts[3].z
-            ]);
+            if (pts.length < 3 || pts.some(function (x) { return !x; })) return;
+            var posArr;
+            if (pts.length === 3) {
+                posArr = [
+                    pts[0].x, pts[0].y, pts[0].z, pts[1].x, pts[1].y, pts[1].z, pts[2].x, pts[2].y, pts[2].z
+                ];
+            } else {
+                posArr = [
+                    pts[0].x, pts[0].y, pts[0].z, pts[1].x, pts[1].y, pts[1].z, pts[2].x, pts[2].y, pts[2].z,
+                    pts[0].x, pts[0].y, pts[0].z, pts[2].x, pts[2].y, pts[2].z, pts[3].x, pts[3].y, pts[3].z
+                ];
+            }
             var g = new THREE.BufferGeometry();
-            g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(posArr), 3));
             g.computeVertexNormals();
             var pm = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: COLORS.plate, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }));
             pm.userData.origColor = COLORS.plate;
             pm.userData.entity = {
                 type: 'Plate', id: pl.id, geomKey: pl.geomKey || '', customPlateId: pl.customPlateId || '',
                 isCustom: Boolean(pl.isCustom), nodes: pl.nodes.join(', '), thickness: pl.thicknessMm + ' mm',
-                thicknessMm: pl.thicknessMm, level: pl.levelName, isRoof: Boolean(pl.isRoof)
+                thicknessMm: pl.thicknessMm, level: pl.levelName, isRoof: Boolean(pl.isRoof),
+                isTriangle: pts.length === 3, isSloped: Boolean(pl.isSloped)
             };
             if (pl.geomKey && Steel3D.selectedKeys[pl.geomKey]) {
                 Steel3D.selectedMap[pl.geomKey] = pm.userData.entity;
@@ -1581,15 +1597,13 @@
             }
             Steel3D.groups.plates.add(pm);
             Steel3D.pickables.push(pm);
-            var cx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) * 0.25;
-            var cy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) * 0.25;
-            var cz = (pts[0].z + pts[1].z + pts[2].z + pts[3].z) * 0.25;
+            var cx = pts.reduce(function (s, p) { return s + p.x; }, 0) / pts.length;
+            var cy = pts.reduce(function (s, p) { return s + p.y; }, 0) / pts.length;
+            var cz = pts.reduce(function (s, p) { return s + p.z; }, 0) / pts.length;
             Steel3D.labelsData.plates.push({ x: cx, y: cy, z: cz, text: 'P' + pl.id });
-            Steel3D.groups.plates.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
-                new THREE.Vector3(pts[0].x, pts[0].y, pts[0].z), new THREE.Vector3(pts[1].x, pts[1].y, pts[1].z),
-                new THREE.Vector3(pts[2].x, pts[2].y, pts[2].z), new THREE.Vector3(pts[3].x, pts[3].y, pts[3].z),
-                new THREE.Vector3(pts[0].x, pts[0].y, pts[0].z)
-            ]), edgeMat));
+            var loopPts = pts.map(function (p) { return new THREE.Vector3(p.x, p.y, p.z); });
+            loopPts.push(new THREE.Vector3(pts[0].x, pts[0].y, pts[0].z));
+            Steel3D.groups.plates.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(loopPts), edgeMat));
         });
 
         // Supports (visual matches support condition: Box = FIXED, Rose Cone = PINNED, Amber Cone = Custom/Released)
