@@ -185,7 +185,7 @@
                 enabled: false,
                 stepElevM: 12.0,    // Elevation (m) where column steps down to columnUpper
                 hBraceDropMm: 300,  // Drop below Step Elevation (mm) for 3-strut horizontal bracing when D > 700 mm
-                stepSide: 'outer',  // 'outer' (shift outward) | 'inner' (shift inward) | 'center' (concentric)
+                stepSide: 'outer',  // 'outer' | 'inner' | 'plus_z' | 'minus_z' | 'center'
                 applyGrids: 'outer_z', // 'outer_z' | 'grid_picker' | 'all' | 'custom'
                 xGrids: '',         // Used when applyGrids === 'grid_picker' (blank = all X-grids; 'NONE' = none)
                 zRows: '',          // Used when applyGrids === 'grid_picker' (blank = all Z-rows; 'NONE' = none)
@@ -455,14 +455,34 @@
             }
             return (iz === 0 || iz === zCoords.length - 1);
         }
+        // Compute active stepped Z-row span so 'outer'/'inner' works properly for ANY two selected Z-grids (e.g. A & B, not just A & C)
+        var scActiveZMin = Infinity, scActiveZMax = -Infinity;
+        if (scEnabled) {
+            for (var sczI = 0; sczI < zCoords.length; sczI++) {
+                for (var scxI = 0; scxI < xCoords.length; scxI++) {
+                    if (isColStepped(scxI, sczI)) {
+                        if (sczI < scActiveZMin) scActiveZMin = sczI;
+                        if (sczI > scActiveZMax) scActiveZMax = sczI;
+                        break;
+                    }
+                }
+            }
+        }
+        var zMidBuilding = zCoords.length ? (zCoords[0] + zCoords[zCoords.length - 1]) * 0.5 : 0;
         function getColStepOffZ(ix, iz) {
             if (!isColStepped(ix, iz) || scEccM < 1e-4) return 0;
-            // 'outer' = Shift Outward (toward exterior: -Z on low row A, +Z on high row C)
-            // 'inner' = Shift Inward  (toward interior: +Z on low row A, -Z on high row C)
+            if (scSide === 'plus_z') return scEccM;
+            if (scSide === 'minus_z') return -scEccM;
+            // 'outer' = Shift Outward (toward exterior of the selected stepped Z-row span)
+            // 'inner' = Shift Inward  (toward interior of the selected stepped Z-row span)
             var dirSign = (scSide === 'outer') ? -1 : 1;
-            if (iz === 0) return dirSign * scEccM;
-            if (iz === zCoords.length - 1) return -dirSign * scEccM;
-            return 0;
+            if (scActiveZMin < scActiveZMax) {
+                if (iz === scActiveZMin) return dirSign * scEccM;
+                if (iz === scActiveZMax) return -dirSign * scEccM;
+                return (zCoords[iz] <= (zCoords[scActiveZMin] + zCoords[scActiveZMax]) * 0.5) ? (dirSign * scEccM) : (-dirSign * scEccM);
+            }
+            // Single selected Z-row (or fallback): determine outward relative to building Z midpoint
+            return (zCoords[iz] <= zMidBuilding) ? (dirSign * scEccM) : (-dirSign * scEccM);
         }
         function getColZAtElev(ix, iz, yVal) {
             if (isColStepped(ix, iz) && yVal > scStepElev + 1e-4) {
@@ -2031,8 +2051,12 @@
 
                     var refIxSt = isColStepped(stBi, stRz) ? stBi : (stBi + 1);
                     var offZUpSt = getColStepOffZ(refIxSt, stRz);
-                    // Interior direction along Z: +1 for low row (A), -1 for high row (C)
-                    var innerDir = (stRz === 0) ? 1 : ((stRz === zCoords.length - 1) ? -1 : 1);
+                    // Interior direction along Z relative to upper shaft offset / active stepped Z-row span
+                    var innerDir = (offZUpSt > 1e-4) ? -1 : ((offZUpSt < -1e-4) ? 1 : (
+                        (scActiveZMin < scActiveZMax && stRz === scActiveZMax) ? -1 : (
+                            (scActiveZMin < scActiveZMax && stRz === scActiveZMin) ? 1 : (zCoords[stRz] <= zMidBuilding ? 1 : -1)
+                        )
+                    ));
                     var offInnerUp = r(offZUpSt + innerDir * fOffUp, 4);
 
                     var zBaseSt = zCoords[stRz];

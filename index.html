@@ -268,10 +268,12 @@
                         <div class="field"><label title="Elevation (m) where column depth steps down to Upper Column section">Step Elevation (m)</label>
                             <input type="number" step="0.25" id="sc-elev" value="12.0">
                         </div>
-                        <div class="field"><label title="Outward shifts upper shaft toward exterior flange; Inward shifts toward interior flange; Center keeps concentric">Alignment at Step</label>
+                        <div class="field"><label title="Outward shifts upper shaft toward exterior flange of the selected stepped Z-row pair; Inward shifts toward interior; +Z / -Z always shifts along global Z; Center keeps concentric">Alignment at Step</label>
                             <select id="sc-side">
                                 <option value="outer">Flush Outer Flange (Shift Outward)</option>
                                 <option value="inner">Flush Inner Flange (Shift Inward)</option>
+                                <option value="plus_z">Shift +Z Direction</option>
+                                <option value="minus_z">Shift −Z Direction</option>
                                 <option value="center">Concentric (Centerline Aligned)</option>
                             </select>
                         </div>
