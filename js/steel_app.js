@@ -101,6 +101,30 @@
     function persist() {
         try { localStorage.setItem(LS_KEY, JSON.stringify(state.project)); } catch (e) {}
     }
+    function mergeLoadedProject(rawObj) {
+        var incoming = (rawObj && rawObj.project && typeof rawObj.project === 'object' && !Array.isArray(rawObj.project))
+            ? rawObj.project
+            : rawObj;
+        if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+            throw new Error('JSON does not contain a valid project object.');
+        }
+        var base = SteelModelGen.createSampleProject();
+        var merged = Object.assign({}, base, incoming);
+        ['geometry', 'framing', 'truss', 'steppedColumn', 'materials', 'loads', 'sections'].forEach(function (k) {
+            if (base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) {
+                merged[k] = Object.assign({}, base[k], (incoming[k] && typeof incoming[k] === 'object' && !Array.isArray(incoming[k])) ? incoming[k] : {});
+            }
+        });
+        if (Array.isArray(incoming.levels)) merged.levels = incoming.levels;
+        if (Array.isArray(incoming.openings)) merged.openings = incoming.openings;
+        if (Array.isArray(incoming.additionalColumns)) merged.additionalColumns = incoming.additionalColumns;
+        if (incoming.geometry && Array.isArray(incoming.geometry.addXGrids)) merged.geometry.addXGrids = incoming.geometry.addXGrids;
+        if (incoming.geometry && Array.isArray(incoming.geometry.addZGrids)) merged.geometry.addZGrids = incoming.geometry.addZGrids;
+        if (incoming.columnOverrides && typeof incoming.columnOverrides === 'object') merged.columnOverrides = incoming.columnOverrides;
+        if (incoming.framing && incoming.framing.bracingCellMap && typeof incoming.framing.bracingCellMap === 'object') merged.framing.bracingCellMap = incoming.framing.bracingCellMap;
+        if (incoming.framing && incoming.framing.disabledHBraceKeys && typeof incoming.framing.disabledHBraceKeys === 'object') merged.framing.disabledHBraceKeys = incoming.framing.disabledHBraceKeys;
+        return merged;
+    }
     function renderHBraceSummary() {
         var box = $('fr-h-brace-summary');
         if (!box || !state.model) return;
@@ -3689,32 +3713,6 @@
         function triggerLoadProjectJson() {
             if ($('json-file-input')) $('json-file-input').click();
         }
-        function mergeLoadedProject(rawObj) {
-            var incoming = (rawObj && rawObj.project && typeof rawObj.project === 'object' && !Array.isArray(rawObj.project))
-                ? rawObj.project
-                : rawObj;
-            if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
-                throw new Error('JSON does not contain a valid project object.');
-            }
-            var base = SteelModelGen.createSampleProject();
-            var merged = Object.assign({}, base, incoming);
-            ['geometry', 'framing', 'truss', 'steppedColumn', 'materials', 'loads', 'sections'].forEach(function (k) {
-                if (base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) {
-                    merged[k] = Object.assign({}, base[k], (incoming[k] && typeof incoming[k] === 'object' && !Array.isArray(incoming[k])) ? incoming[k] : {});
-                }
-            });
-            // Preserve exact saved arrays/maps without merging sample items back in
-            if (Array.isArray(incoming.levels)) merged.levels = incoming.levels;
-            if (Array.isArray(incoming.openings)) merged.openings = incoming.openings;
-            if (Array.isArray(incoming.additionalColumns)) merged.additionalColumns = incoming.additionalColumns;
-            if (incoming.geometry && Array.isArray(incoming.geometry.addXGrids)) merged.geometry.addXGrids = incoming.geometry.addXGrids;
-            if (incoming.geometry && Array.isArray(incoming.geometry.addZGrids)) merged.geometry.addZGrids = incoming.geometry.addZGrids;
-            if (incoming.columnOverrides && typeof incoming.columnOverrides === 'object') merged.columnOverrides = incoming.columnOverrides;
-            if (incoming.framing && incoming.framing.bracingCellMap && typeof incoming.framing.bracingCellMap === 'object') merged.framing.bracingCellMap = incoming.framing.bracingCellMap;
-            if (incoming.framing && incoming.framing.disabledHBraceKeys && typeof incoming.framing.disabledHBraceKeys === 'object') merged.framing.disabledHBraceKeys = incoming.framing.disabledHBraceKeys;
-            return merged;
-        }
-
         $('btn-top-save').onclick = saveProjectJson;
         $('btn-top-load').onclick = triggerLoadProjectJson;
         if ($('btn-setup-save-json')) $('btn-setup-save-json').onclick = saveProjectJson;
@@ -3741,7 +3739,10 @@
     document.addEventListener('DOMContentLoaded', function () {
         try {
             var saved = localStorage.getItem(LS_KEY);
-            if (saved) state.project = JSON.parse(saved);
+            if (saved) {
+                var parsed = JSON.parse(saved);
+                state.project = mergeLoadedProject(parsed);
+            }
         } catch (e) {}
         bindEvents();
         populateForm();
