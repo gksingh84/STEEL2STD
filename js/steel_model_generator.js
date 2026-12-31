@@ -374,13 +374,20 @@
         function levelCoversGrid(lv, ix, iz) {
             if (!lv || lv.category === 'base') return true;
             var rg = rangeFor(lv);
-            if (ix < rg.x.min || ix > rg.x.max || iz < rg.z.min || iz > rg.z.max) return false;
+            if (ix < rg.x.min || ix > rg.x.max) return false;
             // Columns outside the roof truss grid span stop at their respective lower roof/floor level
             if (trussTargetLv && lv.id === trussTargetLv.id) {
-                if (trussZMinEarly !== null && (iz < trussZMinEarly || iz > trussZMaxEarly)) return false;
+                var hasExplicitTrussZ = Boolean(String(trussCfgEarly.zFrom || '').trim() || String(trussCfgEarly.zTo || '').trim());
+                if (trussZMinEarly !== null) {
+                    if (iz < trussZMinEarly || iz > trussZMaxEarly) return false;
+                    if (!hasExplicitTrussZ && (iz < rg.z.min || iz > rg.z.max)) return false;
+                } else if (iz < rg.z.min || iz > rg.z.max) {
+                    return false;
+                }
                 if (trussXMinEarly !== null && (ix < trussXMinEarly || ix > trussXMaxEarly)) return false;
+                return true;
             }
-            return true;
+            return iz >= rg.z.min && iz <= rg.z.max;
         }
         var _natMaxCache = Object.create(null);
         function getNaturalMaxElev(ix, iz) {
@@ -2425,8 +2432,8 @@
             var purlinCount = 0;
 
             activeTX.forEach(function (txi) {
-                if (isColDeleted(txi, tRg.z.min) || isColDeleted(txi, tRg.z.max)) return;
-                if (!colAllowed(tLv, txi, tRg.z.min) || !colAllowed(tLv, txi, tRg.z.max)) return;
+                if (isColDeleted(txi, tZMin) || isColDeleted(txi, tZMax)) return;
+                if (!colAllowed(tLv, txi, tZMin) || !colAllowed(tLv, txi, tZMax)) return;
                 var tx = xCoords[txi];
                 var tTag = 'TRUSS-' + (tLabelMap[tType] || tType.toUpperCase()) + ' ' + xLabels[txi];
                 var chordMeta = {
